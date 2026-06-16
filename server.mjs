@@ -3,6 +3,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } 
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import mysql from "mysql2/promise";
 import sqlite3 from "sqlite3";
 import {
   getLatestResearchSelection,
@@ -11,11 +12,22 @@ import {
   listResearchReports,
   runResearchSelection
 } from "./scripts/research-core.mjs";
+import {
+  buildResearchBrief,
+  buildStockReview,
+  runDatayesHotReportJob
+} from "./scripts/research-brief-core.mjs";
+import {
+  buildDatayesCollectorScript,
+  datayesDownloadDir,
+  saveDatayesPdfPayload
+} from "./scripts/datayes-collector.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 loadDotenv(path.join(root, ".env"));
 const port = Number(process.env.PORT || 4173);
 const dbPath = path.join(root, "data", "leap_watch.db");
+const mysqlUrl = process.env.MYSQL_URL || "";
 const jobStatusPath = path.join(root, "data", "job-status.json");
 const autoScanEnabled = process.env.AUTO_SCAN_ENABLED !== "0";
 const autoScanTimeEt = process.env.AUTO_SCAN_TIME_ET || "16:30";
@@ -65,6 +77,11 @@ createServer(async (request, response) => {
 });
 
 async function handleApi(url, response, request) {
+  if (url.pathname === "/api/datayes/receive-pdf" && request.method === "OPTIONS") {
+    sendCorsJson(response, 200, { ok: true });
+    return;
+  }
+
   if (url.pathname === "/api/job/status") {
     sendJson(response, 200, buildPublicJobState());
     return;
@@ -106,6 +123,12 @@ async function handleApi(url, response, request) {
     return;
   }
 
+  if (url.pathname === "/api/db/status") {
+    const status = await buildDbStatus();
+    sendJson(response, 200, status);
+    return;
+  }
+
   if (url.pathname === "/api/research-reports" && request.method === "GET") {
     const reports = await listResearchReports();
     sendJson(response, 200, reports);
@@ -119,6 +142,18 @@ async function handleApi(url, response, request) {
       return;
     }
     sendJson(response, 200, latest);
+    return;
+  }
+
+  if (url.pathname === "/api/research-kline" && request.method === "GET") {
+    const tsCode = String(url.searchParams.get("ts_code") || "").trim().toUpperCase();
+    const days = Math.min(180, Math.max(40, Number(url.searchParams.get("days") || 120)));
+    if (!/^\d{6}\.(SH|SZ|BJ)$/.test(tsCode)) {
+      sendJson(response, 400, { error: "ts_code must look like 688146.SH." });
+      return;
+    }
+    const output = await runProcess("python", ["scripts/tushare-kline.py", tsCode, String(days)]);
+    sendJson(response, 200, JSON.parse(extractJsonLine(output)));
     return;
   }
 
@@ -142,6 +177,200 @@ async function handleApi(url, response, request) {
   if (url.pathname === "/api/research-selection/run" && request.method === "POST") {
     const result = await runResearchSelection();
     sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/research-selection/run-ai" && request.method === "POST") {
+    const result = await runResearchSelection({ requireAi: true });
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/research-brief/latest" && request.method === "GET") {
+    const result = await buildResearchBrief();
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/research-stock-review" && request.method === "GET") {
+    const codes = String(url.searchParams.get("codes") || "");
+    const result = await buildStockReview(codes);
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/atr-trailing-stop" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const uploadDir = path.join(root, "data", "screenshot-stock-uploads");
+    mkdirSync(uploadDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const inputPath = path.join(uploadDir, `${stamp}-atr-input.json`);
+    writeFileSync(inputPath, JSON.stringify(body, null, 2), "utf8");
+    const output = await runProcess("python", ["scripts/atr-trailing-stop.py", inputPath]);
+    sendJson(response, 200, JSON.parse(extractJsonLine(output)));
+    return;
+  }
+
+  if (url.pathname === "/api/screenshot-stocks/analyze" && request.method === "POST") {
+    const form = await readMultipartForm(request);
+    const uploadDir = path.join(root, "data", "screenshot-stock-uploads");
+    mkdirSync(uploadDir, { recursive: true });
+    const imageFiles = [];
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    for (const [index, file] of form.files.entries()) {
+      if (!/^image\//i.test(file.contentType || "") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.fileName || "")) continue;
+      const safeName = `${stamp}-${index}-${path.basename(file.fileName || "upload.png").replace(/[^\w.-]+/g, "_")}`;
+      const filePath = path.join(uploadDir, safeName);
+      writeFileSync(filePath, file.buffer);
+      imageFiles.push(filePath);
+    }
+    let ocrResult = { text: "", engine: "none", error: "" };
+    if (imageFiles.length) {
+      try {
+        const output = await runProcess("python", ["scripts/screenshot-ocr.py", ...imageFiles]);
+        ocrResult = JSON.parse(extractJsonLine(output));
+      } catch (error) {
+        ocrResult = { text: "", engine: "unavailable", error: error.message };
+      }
+    }
+    const rawText = [form.fields.ocrText, ocrResult.text].filter(Boolean).join("\n");
+    const entries = extractStockEntries(rawText);
+    if (!entries.length && !rawText.trim()) {
+      sendJson(response, 400, {
+        error: "未能从图片或文本中识别到股票信息。请上传清晰截图，或在文本框输入股票代码/股票名称。",
+        ocr: ocrResult
+      });
+      return;
+    }
+    const inputPath = path.join(uploadDir, `${stamp}-analysis-input.json`);
+    writeFileSync(inputPath, JSON.stringify({ entries, rawText, imageCount: imageFiles.length }, null, 2), "utf8");
+    const output = await runProcess("python", ["scripts/screenshot-stock-analysis.py", inputPath]);
+    const result = JSON.parse(extractJsonLine(output));
+    await saveScreenshotStockPool(result.stocks || [], { source: "screenshot-analysis" });
+    sendJson(response, 200, { ...result, ocr: ocrResult });
+    return;
+  }
+
+  if (url.pathname === "/api/screenshot-stocks/agent" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const uploadDir = path.join(root, "data", "screenshot-stock-uploads");
+    mkdirSync(uploadDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const inputPath = path.join(uploadDir, `${stamp}-agent-input.json`);
+    writeFileSync(
+      inputPath,
+      JSON.stringify({
+        question: body.question || "请总结当前股票池。",
+        analysis: body.analysis || {}
+      }, null, 2),
+      "utf8"
+    );
+    const output = await runProcess("python", ["scripts/screenshot-stock-agent.py", inputPath]);
+    sendJson(response, 200, JSON.parse(extractJsonLine(output)));
+    return;
+  }
+
+  if (url.pathname === "/api/screenshot-stock-pool" && request.method === "GET") {
+    const query = String(url.searchParams.get("q") || "").trim();
+    const limit = Math.min(1000, Math.max(20, Number(url.searchParams.get("limit") || 500)));
+    const rows = await listScreenshotStockPool(query, limit);
+    sendJson(response, 200, { stocks: rows });
+    return;
+  }
+
+  if (url.pathname === "/api/screenshot-stock-pool" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const saved = await upsertScreenshotStockPool({
+      tsCode: body.tsCode,
+      name: body.name,
+      theme: body.theme,
+      sector: body.sector,
+      tags: body.tags,
+      note: body.note,
+      source: body.source || "manual"
+    });
+    sendJson(response, 200, { stock: saved });
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/screenshot-stock-pool/")) {
+    const tsCode = decodeURIComponent(url.pathname.replace("/api/screenshot-stock-pool/", "")).toUpperCase();
+    if (!/^\d{6}\.(SH|SZ|BJ)$/.test(tsCode)) {
+      sendJson(response, 400, { error: "ts_code must look like 603124.SH." });
+      return;
+    }
+    if (request.method === "PUT") {
+      const body = await readJsonBody(request);
+      const saved = await upsertScreenshotStockPool({ ...body, tsCode, source: body.source || "manual" });
+      sendJson(response, 200, { stock: saved });
+      return;
+    }
+    if (request.method === "DELETE") {
+      await deleteScreenshotStockPool(tsCode);
+      sendJson(response, 200, { ok: true, tsCode });
+      return;
+    }
+  }
+
+  if (url.pathname === "/api/datayes/hot-reports/run" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const result = await runDatayesHotReportJob(body);
+    result.collectorScript = buildDatayesCollectorScript({
+      keywords: body.keywords,
+      limit: body.limit || 8,
+      endpoint: `http://localhost:${port}/api/datayes/receive-pdf`,
+      finishEndpoint: `http://localhost:${port}/api/datayes/finish`
+    });
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/datayes/collector-script" && request.method === "GET") {
+    const script = buildDatayesCollectorScript({
+      keywords: url.searchParams.get("keywords") || "",
+      limit: url.searchParams.get("limit") || 8,
+      endpoint: `http://localhost:${port}/api/datayes/receive-pdf`,
+      finishEndpoint: `http://localhost:${port}/api/datayes/finish`
+    });
+    response.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "access-control-allow-origin": "*"
+    });
+    response.end(script);
+    return;
+  }
+
+  if (url.pathname === "/api/datayes/receive-pdf" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const saved = await saveDatayesPdfPayload(body);
+    let imported = null;
+    try {
+      imported = await importResearchReportsFromDirectory({ directory: path.dirname(saved.filePath) });
+    } catch (error) {
+      imported = { error: error.message };
+    }
+    sendCorsJson(response, 200, { ...saved, imported });
+    return;
+  }
+
+  if (url.pathname === "/api/datayes/finish" && request.method === "OPTIONS") {
+    sendCorsJson(response, 200, { ok: true });
+    return;
+  }
+
+  if (url.pathname === "/api/datayes/finish" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const imported = await importResearchReportsFromDirectory({ directory: datayesDownloadDir() });
+    let selection;
+    let aiError = "";
+    try {
+      selection = await runResearchSelection({ requireAi: body.requireAi !== false });
+    } catch (error) {
+      aiError = error.message;
+      selection = await runResearchSelection({ requireAi: false });
+    }
+    const brief = await buildResearchBrief();
+    sendCorsJson(response, 200, { status: "analyzed", imported, selection, brief, aiError });
     return;
   }
 
@@ -292,12 +521,30 @@ function sendJson(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
+function sendCorsJson(response, status, payload) {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type"
+  });
+  response.end(JSON.stringify(payload));
+}
+
 async function readMultipartPdfFiles(request) {
+  const form = await readMultipartForm(request);
+  return form.files
+    .filter((file) => file.fileName.toLowerCase().endsWith(".pdf") && file.buffer.length > 0)
+    .map((file) => ({ fileName: file.fileName, buffer: file.buffer }));
+}
+
+async function readMultipartForm(request) {
   const contentType = request.headers["content-type"] || "";
   const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
   if (!boundaryMatch) throw new Error("multipart/form-data boundary is required.");
   const boundary = Buffer.from(`--${boundaryMatch[1] || boundaryMatch[2]}`);
   const body = await readRequestBuffer(request);
+  const fields = {};
   const files = [];
   let start = body.indexOf(boundary);
   while (start >= 0) {
@@ -308,16 +555,56 @@ async function readMultipartPdfFiles(request) {
     const headerEnd = part.indexOf(separator);
     if (headerEnd > 0) {
       const headers = part.subarray(0, headerEnd).toString("utf8");
+      const nameMatch = headers.match(/name="([^"]+)"/i);
       const fileNameMatch = headers.match(/filename="([^"]+)"/i);
+      const typeMatch = headers.match(/content-type:\s*([^\r\n]+)/i);
       const content = part.subarray(headerEnd + separator.length);
+      const fieldName = nameMatch?.[1] || "";
       const fileName = fileNameMatch?.[1] || "";
-      if (fileName.toLowerCase().endsWith(".pdf") && content.length > 0) {
-        files.push({ fileName, buffer: content });
+      if (fileName && content.length > 0) {
+        files.push({ fieldName, fileName, contentType: typeMatch?.[1] || "", buffer: content });
+      } else if (fieldName) {
+        fields[fieldName] = content.toString("utf8");
       }
     }
     start = next;
   }
-  return files;
+  return { fields, files };
+}
+
+function extractStockEntries(text) {
+  const rows = [];
+  const seen = new Set();
+  const lines = String(text || "").split(/\r?\n/);
+  for (const line of lines) {
+    const matches = Array.from(line.matchAll(/(\d{6})\s*[.．]?\s*(SH|SZ|BJ)/gi));
+    for (const match of matches) {
+      const tsCode = `${match[1]}.${match[2].toUpperCase()}`;
+      if (seen.has(tsCode)) continue;
+      const after = line.slice(match.index + match[0].length).trim();
+      const before = line.slice(0, match.index).trim();
+      const name = extractNearbyStockName(after) || extractNearbyStockName(before.split(/\s+/).pop() || "");
+      rows.push({ tsCode, name, sourceLine: line.trim() });
+      seen.add(tsCode);
+    }
+  }
+  const compactMatches = String(text || "").match(/\d{6}\s*[.．]?\s*(?:SH|SZ|BJ)/gi) || [];
+  for (const value of compactMatches) {
+    const match = value.match(/(\d{6})\s*[.．]?\s*(SH|SZ|BJ)/i);
+    const tsCode = `${match[1]}.${match[2].toUpperCase()}`;
+    if (!seen.has(tsCode)) {
+      rows.push({ tsCode, name: "", sourceLine: value });
+      seen.add(tsCode);
+    }
+  }
+  return rows;
+}
+
+function extractNearbyStockName(text) {
+  const match = String(text || "").match(/[\u4e00-\u9fa5A-Za-z]{2,12}/);
+  if (!match) return "";
+  const name = match[0].replace(/^(SH|SZ|BJ)$/i, "");
+  return /^(突破触发|趋势达标候选|二阶段强势|首次突破|可执行|不可追|等待结构)$/.test(name) ? "" : name;
 }
 
 function readRequestBuffer(request) {
@@ -327,6 +614,16 @@ function readRequestBuffer(request) {
     request.on("end", () => resolve(Buffer.concat(chunks)));
     request.on("error", reject);
   });
+}
+
+async function readJsonBody(request) {
+  const buffer = await readRequestBuffer(request);
+  if (!buffer.length) return {};
+  try {
+    return JSON.parse(buffer.toString("utf8"));
+  } catch {
+    return {};
+  }
 }
 
 function openDb() {
@@ -353,6 +650,271 @@ function get(sql, params = []) {
       else resolve(row);
     });
   });
+}
+
+function runSql(sql, params = []) {
+  mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = openDb();
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function onRun(error) {
+      db.close();
+      if (error) reject(error);
+      else resolve({ changes: this.changes, lastID: this.lastID });
+    });
+  });
+}
+
+let mysqlPoolPromise = null;
+
+async function getMysqlPool() {
+  if (!mysqlUrl) return null;
+  if (!mysqlPoolPromise) {
+    mysqlPoolPromise = createMysqlPool();
+  }
+  return mysqlPoolPromise;
+}
+
+async function createMysqlPool() {
+  const parsed = new URL(mysqlUrl);
+  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  if (database) {
+    const serverUrl = new URL(mysqlUrl);
+    serverUrl.pathname = "/";
+    const setup = await mysql.createConnection(serverUrl.toString());
+    await setup.query(`CREATE DATABASE IF NOT EXISTS \`${escapeMysqlIdentifier(database)}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await setup.end();
+  }
+  return mysql.createPool({
+    uri: mysqlUrl,
+    waitForConnections: true,
+    connectionLimit: Number(process.env.MYSQL_CONNECTION_LIMIT || 5),
+    namedPlaceholders: false
+  });
+}
+
+function escapeMysqlIdentifier(value) {
+  return String(value || "").replace(/`/g, "``");
+}
+
+async function mysqlAll(sql, params = []) {
+  const pool = await getMysqlPool();
+  const [rows] = await pool.query(sql, params);
+  return rows;
+}
+
+async function mysqlGet(sql, params = []) {
+  const rows = await mysqlAll(sql, params);
+  return rows[0] || null;
+}
+
+async function mysqlRun(sql, params = []) {
+  const pool = await getMysqlPool();
+  const [result] = await pool.execute(sql, params);
+  return { changes: result.affectedRows || 0, lastID: result.insertId || 0 };
+}
+
+let stockPoolReadyPromise = null;
+
+async function ensureScreenshotStockPoolTable() {
+  if (!stockPoolReadyPromise) {
+    stockPoolReadyPromise = getMysqlPool().then((pool) => {
+      if (pool) {
+        return mysqlRun(`
+          CREATE TABLE IF NOT EXISTS screenshot_stock_pool (
+            ts_code VARCHAR(16) PRIMARY KEY,
+            name VARCHAR(128) DEFAULT '',
+            theme VARCHAR(128) DEFAULT '',
+            sector VARCHAR(128) DEFAULT '',
+            tags VARCHAR(512) DEFAULT '',
+            note TEXT NULL,
+            source VARCHAR(64) DEFAULT '',
+            raw_json LONGTEXT NULL,
+            created_at DATETIME(3) NOT NULL,
+            updated_at DATETIME(3) NOT NULL,
+            last_analyzed_at DATETIME(3) NULL,
+            INDEX idx_screenshot_stock_pool_updated (updated_at),
+            INDEX idx_screenshot_stock_pool_name (name),
+            INDEX idx_screenshot_stock_pool_theme (theme)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        `);
+      }
+      return runSql(`
+        CREATE TABLE IF NOT EXISTS screenshot_stock_pool (
+          ts_code TEXT PRIMARY KEY,
+          name TEXT DEFAULT '',
+          theme TEXT DEFAULT '',
+          sector TEXT DEFAULT '',
+          tags TEXT DEFAULT '',
+          note TEXT DEFAULT '',
+          source TEXT DEFAULT '',
+          raw_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          last_analyzed_at TEXT DEFAULT ''
+        )
+      `);
+    });
+  }
+  await stockPoolReadyPromise;
+}
+
+async function saveScreenshotStockPool(stocks, options = {}) {
+  await ensureScreenshotStockPoolTable();
+  const saved = [];
+  for (const stock of stocks) {
+    if (!stock?.tsCode) continue;
+    saved.push(await upsertScreenshotStockPool({
+      tsCode: stock.tsCode,
+      name: stock.name,
+      theme: stock.theme,
+      sector: stock.sector,
+      source: options.source || "screenshot-analysis",
+      rawJson: JSON.stringify(stock),
+      lastAnalyzedAt: new Date().toISOString()
+    }));
+  }
+  return saved;
+}
+
+async function upsertScreenshotStockPool(input) {
+  await ensureScreenshotStockPoolTable();
+  const tsCode = String(input.tsCode || "").trim().toUpperCase();
+  if (!/^\d{6}\.(SH|SZ|BJ)$/.test(tsCode)) throw new Error("tsCode must look like 603124.SH.");
+  const pool = await getMysqlPool();
+  const now = pool ? mysqlDateTime(new Date()) : new Date().toISOString();
+  const existing = pool
+    ? await mysqlGet(`SELECT * FROM screenshot_stock_pool WHERE ts_code = ?`, [tsCode])
+    : await get(`SELECT * FROM screenshot_stock_pool WHERE ts_code = ?`, [tsCode]);
+  const row = {
+    tsCode,
+    name: String(input.name ?? existing?.name ?? "").trim(),
+    theme: String(input.theme ?? existing?.theme ?? "").trim(),
+    sector: String(input.sector ?? existing?.sector ?? "").trim(),
+    tags: String(input.tags ?? existing?.tags ?? "").trim(),
+    note: String(input.note ?? existing?.note ?? "").trim(),
+    source: String(input.source ?? existing?.source ?? "").trim(),
+    rawJson: String(input.rawJson ?? existing?.raw_json ?? "{}"),
+    createdAt: existing?.created_at || now,
+    updatedAt: now,
+    lastAnalyzedAt: normalizeDbDate(input.lastAnalyzedAt ?? existing?.last_analyzed_at ?? "", Boolean(pool))
+  };
+  if (pool) {
+    await mysqlRun(
+      `INSERT INTO screenshot_stock_pool
+         (ts_code, name, theme, sector, tags, note, source, raw_json, created_at, updated_at, last_analyzed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         theme = VALUES(theme),
+         sector = VALUES(sector),
+         tags = VALUES(tags),
+         note = VALUES(note),
+         source = VALUES(source),
+         raw_json = VALUES(raw_json),
+         updated_at = VALUES(updated_at),
+         last_analyzed_at = VALUES(last_analyzed_at)`,
+      [row.tsCode, row.name, row.theme, row.sector, row.tags, row.note, row.source, row.rawJson, row.createdAt, row.updatedAt, row.lastAnalyzedAt]
+    );
+  } else {
+    await runSql(
+      `INSERT INTO screenshot_stock_pool
+         (ts_code, name, theme, sector, tags, note, source, raw_json, created_at, updated_at, last_analyzed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(ts_code) DO UPDATE SET
+         name = excluded.name,
+         theme = excluded.theme,
+         sector = excluded.sector,
+         tags = excluded.tags,
+         note = excluded.note,
+         source = excluded.source,
+         raw_json = excluded.raw_json,
+         updated_at = excluded.updated_at,
+         last_analyzed_at = excluded.last_analyzed_at`,
+      [row.tsCode, row.name, row.theme, row.sector, row.tags, row.note, row.source, row.rawJson, row.createdAt, row.updatedAt, row.lastAnalyzedAt]
+    );
+  }
+  return row;
+}
+
+async function listScreenshotStockPool(query = "", limit = 500) {
+  await ensureScreenshotStockPoolTable();
+  const keyword = `%${query}%`;
+  const pool = await getMysqlPool();
+  const rows = query
+    ? pool
+      ? await mysqlAll(
+        `SELECT * FROM screenshot_stock_pool
+         WHERE ts_code LIKE ? OR name LIKE ? OR theme LIKE ? OR sector LIKE ? OR tags LIKE ? OR note LIKE ?
+         ORDER BY updated_at DESC
+         LIMIT ?`,
+        [keyword, keyword, keyword, keyword, keyword, keyword, limit]
+      )
+      : await all(
+        `SELECT * FROM screenshot_stock_pool
+         WHERE ts_code LIKE ? OR name LIKE ? OR theme LIKE ? OR sector LIKE ? OR tags LIKE ? OR note LIKE ?
+         ORDER BY updated_at DESC
+         LIMIT ?`,
+        [keyword, keyword, keyword, keyword, keyword, keyword, limit]
+      )
+    : pool
+      ? await mysqlAll(`SELECT * FROM screenshot_stock_pool ORDER BY updated_at DESC LIMIT ?`, [limit])
+      : await all(`SELECT * FROM screenshot_stock_pool ORDER BY updated_at DESC LIMIT ?`, [limit]);
+  return rows.map(normalizeScreenshotStockPoolRow);
+}
+
+async function deleteScreenshotStockPool(tsCode) {
+  await ensureScreenshotStockPoolTable();
+  const pool = await getMysqlPool();
+  return pool
+    ? mysqlRun(`DELETE FROM screenshot_stock_pool WHERE ts_code = ?`, [tsCode])
+    : runSql(`DELETE FROM screenshot_stock_pool WHERE ts_code = ?`, [tsCode]);
+}
+
+function normalizeScreenshotStockPoolRow(row) {
+  return {
+    tsCode: row.ts_code,
+    name: row.name || "",
+    theme: row.theme || "",
+    sector: row.sector || "",
+    tags: row.tags || "",
+    note: row.note || "",
+    source: row.source || "",
+    createdAt: row.created_at || "",
+    updatedAt: row.updated_at || "",
+    lastAnalyzedAt: row.last_analyzed_at || ""
+  };
+}
+
+async function buildDbStatus() {
+  const status = {
+    appDb: mysqlUrl ? "mysql" : "sqlite",
+    mysqlConfigured: Boolean(mysqlUrl),
+    mysqlConnected: false,
+    sqlitePath: dbPath,
+    mysqlDatabase: ""
+  };
+  if (!mysqlUrl) return status;
+  try {
+    const parsed = new URL(mysqlUrl);
+    status.mysqlDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+    const pool = await getMysqlPool();
+    await pool.query("SELECT 1 AS ok");
+    status.mysqlConnected = true;
+  } catch (error) {
+    status.error = error.message;
+  }
+  return status;
+}
+
+function mysqlDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 23).replace("T", " ");
+}
+
+function normalizeDbDate(value, forMysql = false) {
+  if (!value) return forMysql ? null : "";
+  return forMysql ? mysqlDateTime(value) : String(value);
 }
 
 function summarizeBacktest(rows) {

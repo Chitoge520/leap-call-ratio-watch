@@ -120,8 +120,22 @@ let cnReviewRequestId = 0;
 let researchSelection = null;
 let researchReports = [];
 let expandedResearchCandidate = "";
+const researchKlineCache = new Map();
+let researchBrief = null;
+let stockReview = null;
+let screenshotStockAnalysis = null;
+let screenshotStockSearch = "";
+let screenshotStockPage = 1;
+let screenshotStockPageSize = 20;
+let screenshotAgentAnswer = null;
+let stockPoolRows = [];
+let atrResult = null;
 
 ensureResearchSelectionUiClean();
+ensureResearchBriefUi();
+ensureScreenshotStockUi();
+ensureStockPoolUi();
+ensureAtrToolUi();
 
 const els = {
   pageTitle: document.querySelector("#pageTitle"),
@@ -175,12 +189,41 @@ const els = {
   uploadResearchReports: document.querySelector("#uploadResearchReports"),
   importResearchReports: document.querySelector("#importResearchReports"),
   runResearchSelection: document.querySelector("#runResearchSelection"),
+  runResearchAiSelection: document.querySelector("#runResearchAiSelection"),
   refreshResearchSelection: document.querySelector("#refreshResearchSelection"),
   researchSelectionHeadline: document.querySelector("#researchSelectionHeadline"),
   researchSelectionMeta: document.querySelector("#researchSelectionMeta"),
   researchCandidateRows: document.querySelector("#researchCandidateRows"),
   researchReportRows: document.querySelector("#researchReportRows"),
-  researchThemeGrid: document.querySelector("#researchThemeGrid")
+  researchThemeGrid: document.querySelector("#researchThemeGrid"),
+  screenshotStockImages: document.querySelector("#screenshotStockImages"),
+  screenshotStockText: document.querySelector("#screenshotStockText"),
+  analyzeScreenshotStocks: document.querySelector("#analyzeScreenshotStocks"),
+  screenshotStockHeadline: document.querySelector("#screenshotStockHeadline"),
+  screenshotStockMeta: document.querySelector("#screenshotStockMeta"),
+  screenshotThemeGrid: document.querySelector("#screenshotThemeGrid"),
+  screenshotStockSearch: document.querySelector("#screenshotStockSearch"),
+  screenshotStockPageSize: document.querySelector("#screenshotStockPageSize"),
+  screenshotStockPageInfo: document.querySelector("#screenshotStockPageInfo"),
+  screenshotStockPrev: document.querySelector("#screenshotStockPrev"),
+  screenshotStockNext: document.querySelector("#screenshotStockNext"),
+  screenshotStockRows: document.querySelector("#screenshotStockRows"),
+  screenshotOcrStatus: document.querySelector("#screenshotOcrStatus"),
+  screenshotAgentQuestion: document.querySelector("#screenshotAgentQuestion"),
+  screenshotAgentAsk: document.querySelector("#screenshotAgentAsk"),
+  screenshotAgentSummary: document.querySelector("#screenshotAgentSummary"),
+  screenshotAgentLeaders: document.querySelector("#screenshotAgentLeaders"),
+  screenshotAgentAnswer: document.querySelector("#screenshotAgentAnswer"),
+  stockPoolSearch: document.querySelector("#stockPoolSearch"),
+  stockPoolRefresh: document.querySelector("#stockPoolRefresh"),
+  stockPoolForm: document.querySelector("#stockPoolForm"),
+  stockPoolRows: document.querySelector("#stockPoolRows"),
+  stockPoolStatus: document.querySelector("#stockPoolStatus"),
+  atrForm: document.querySelector("#atrForm"),
+  atrHeadline: document.querySelector("#atrHeadline"),
+  atrMetrics: document.querySelector("#atrMetrics"),
+  atrTradeRows: document.querySelector("#atrTradeRows"),
+  atrBarRows: document.querySelector("#atrBarRows")
 };
 
 function ensureResearchSelectionUiClean() {
@@ -203,6 +246,7 @@ function ensureResearchSelectionUiClean() {
             <button id="uploadResearchReports" class="primary" type="button">上传PDF</button>
             <button id="importResearchReports" class="secondary" type="button">导入目录</button>
             <button id="runResearchSelection" class="secondary" type="button">运行分析</button>
+            <button id="runResearchAiSelection" class="primary" type="button" title="发送压缩后的研报片段到 DeepSeek API 做结构化拆解">DeepSeek AI分析</button>
             <button id="refreshResearchSelection" class="secondary" type="button">刷新结果</button>
           </div>
         </section>
@@ -241,6 +285,373 @@ function ensureResearchSelectionUiClean() {
             <h3>主线共识</h3>
             <div id="researchThemeGrid" class="cn-theme-grid"></div>
           </section>
+        </div>
+      </section>
+    `);
+  }
+}
+
+function ensureResearchBriefUi() {
+  if (!document.querySelector('[data-view="researchBrief"]')) {
+    const researchButton = document.querySelector('[data-view="researchSelection"]') || document.querySelector('[data-view="research"]');
+    researchButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="researchBrief">主线内参</button>`);
+  }
+  if (!document.querySelector('[data-view="stockReview"]')) {
+    const briefButton = document.querySelector('[data-view="researchBrief"]');
+    briefButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="stockReview">联合复盘</button>`);
+  }
+  if (!document.querySelector("#researchBriefView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="researchBriefView" class="view">
+        <div class="brief-shell">
+          <section class="brief-hero">
+            <div>
+              <p class="eyebrow">Datayes Hot Research Brief</p>
+              <h3>绝参小作文内参</h3>
+              <p id="briefSubtitle">程序化读取研报库，生成热门主线、涨价逻辑和产业链卡位。</p>
+            </div>
+            <div class="brief-actions">
+              <input id="datayesKeywords" placeholder="PCB MLCC 六氟化钨 CPO 液冷" />
+              <button id="runDatayesHotReports" class="primary" type="button">抓取热门行业研报</button>
+              <button id="refreshResearchBrief" class="secondary" type="button">刷新内参</button>
+            </div>
+          </section>
+          <div id="briefMetricGrid" class="brief-metrics"></div>
+          <section id="datayesCollectorPanel" class="collector-panel">
+            <div>
+              <strong>萝卜投研采集脚本</strong>
+              <p>先在萝卜投研搜索页筛好行业研报，再把脚本粘贴到浏览器控制台执行。PDF 会自动保存到本地研报库并入库。</p>
+            </div>
+            <textarea id="datayesCollectorScript" readonly placeholder="点击“抓取热门行业研报”后生成脚本"></textarea>
+          </section>
+          <section id="briefAlert" class="brief-alert"></section>
+          <section class="brief-block brief-orange">
+            <div class="brief-block-head">
+              <strong>🔥 热门主线时间线</strong>
+              <span>五日新增研报全景</span>
+            </div>
+            <div id="briefTimeline" class="brief-timeline"></div>
+          </section>
+          <section class="brief-block brief-blue">
+            <div class="brief-block-head">
+              <strong>🔎 行业研报热榜</strong>
+              <span>按时间和热度综合排序</span>
+            </div>
+            <div id="briefHotReports" class="brief-report-list"></div>
+          </section>
+          <section class="brief-market">
+            <h3>方向市场结构</h3>
+            <div id="briefMarketStructure" class="brief-market-list"></div>
+          </section>
+          <section id="briefChainSections" class="brief-chain"></section>
+        </div>
+      </section>
+    `);
+  }
+  if (!document.querySelector("#stockReviewView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="stockReviewView" class="view">
+        <div class="stock-review-shell">
+          <section class="stock-review-hero">
+            <div>
+              <p class="eyebrow">Joint Research Review</p>
+              <h3 id="stockReviewTitle">联合投研复盘</h3>
+              <p id="stockReviewSubtitle">输入2-5只股票，自动汇总研报证据、产业链卡位和交易验证。</p>
+            </div>
+            <div class="stock-review-actions">
+              <input id="stockReviewCodes" value="002937.SZ 603269.SH 003018.SZ" placeholder="002937.SZ 603269.SH 003018.SZ" />
+              <button id="generateStockReview" class="primary" type="button">生成复盘</button>
+            </div>
+          </section>
+          <div id="stockReviewCards" class="stock-card-grid"></div>
+          <section class="stock-review-section">
+            <h3>一、产业链卡位</h3>
+            <div id="stockReviewChain" class="stock-chain-flow"></div>
+          </section>
+          <section class="stock-review-section">
+            <h3>二、核心对比</h3>
+            <div class="table-frame compact-frame">
+              <table class="history-table stock-comparison-table">
+                <thead><tr><th>股票</th><th>产品/行业</th><th>主线位置</th><th>核心逻辑</th><th>交易确认</th><th>证据</th><th>评分</th></tr></thead>
+                <tbody id="stockReviewComparison"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="stock-review-section">
+            <h3 id="stockReviewFocusTitle">三、重点拆解</h3>
+            <div id="stockReviewFocus" class="stock-focus-card"></div>
+          </section>
+          <section class="stock-review-section">
+            <h3>四、涨停溯源 · 五问五答</h3>
+            <div id="stockReviewQna" class="stock-qna-table"></div>
+          </section>
+          <section class="stock-review-section">
+            <h3>五、操作优先级</h3>
+            <div id="stockReviewPriority" class="stock-priority-list"></div>
+          </section>
+          <section class="stock-risk-box">
+            <h3>⚠ 共同风险</h3>
+            <ol id="stockReviewRisks"></ol>
+          </section>
+        </div>
+      </section>
+    `);
+  }
+}
+
+function ensureScreenshotStockUi() {
+  if (!document.querySelector('[data-view="screenshotStocks"]')) {
+    const stockReviewButton = document.querySelector('[data-view="stockReview"]') || document.querySelector('[data-view="researchBrief"]');
+    stockReviewButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="screenshotStocks">截图选股</button>`);
+  }
+  if (!document.querySelector("#screenshotStocksView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="screenshotStocksView" class="view">
+        <div class="screenshot-stock-shell">
+          <section class="screenshot-stock-hero">
+            <div>
+              <p class="eyebrow">Screenshot Stock Basket</p>
+              <h3>截图股票池分析</h3>
+              <p id="screenshotStockHeadline">上传截图或手工输入股票代码/名称，用 Tushare 拉取行情和基础数据，自动拆题材、板块、产业链和炒作逻辑。</p>
+            </div>
+            <div class="screenshot-stock-actions">
+              <input id="screenshotStockImages" type="file" accept="image/*" multiple />
+              <button id="analyzeScreenshotStocks" class="primary" type="button">分析截图股票池</button>
+            </div>
+          </section>
+          <section class="screenshot-input-panel">
+            <div>
+              <strong>手工输入 / OCR修正</strong>
+              <p>可直接输入股票名称、6位代码或完整代码；也可粘贴图片 OCR 文本。会和上传图片识别结果合并分析。</p>
+            </div>
+            <textarea id="screenshotStockText" placeholder="例如：江南新材 中英科技 有研硅，或 603124 300936 688432.SH"></textarea>
+          </section>
+          <div id="screenshotStockMeta" class="cn-review-meta"></div>
+          <section id="screenshotOcrStatus" class="brief-alert"></section>
+          <section class="stock-review-section">
+            <div class="section-head">
+              <div>
+                <p class="eyebrow">Theme Buckets</p>
+                <h3>一、按题材分类</h3>
+              </div>
+              <span>同题材看扩散，跨题材看资金轮动</span>
+            </div>
+            <div id="screenshotThemeGrid" class="screenshot-theme-grid"></div>
+          </section>
+          <section class="screenshot-agent-panel">
+            <div class="section-head">
+              <div>
+                <p class="eyebrow">TradingAgents-style Q&A</p>
+                <h3>AI总结 / 问答 / 龙头检索</h3>
+              </div>
+              <span>DeepSeek + 当前股票池 + 按需 Tushare 全市场候选</span>
+            </div>
+            <div class="screenshot-agent-controls">
+              <textarea id="screenshotAgentQuestion" placeholder="例如：总结当前股票池；半导体板块谁更像龙头？找这些题材里成交额和市值最强的股票。"></textarea>
+              <div>
+                <button id="screenshotAgentSummary" class="secondary" type="button">总结股票池</button>
+                <button id="screenshotAgentLeaders" class="secondary" type="button">找题材/板块龙头</button>
+                <button id="screenshotAgentAsk" class="primary" type="button">提问</button>
+              </div>
+            </div>
+            <div id="screenshotAgentAnswer" class="screenshot-agent-answer"></div>
+          </section>
+          <section class="stock-review-section">
+            <div class="section-head">
+              <div>
+                <p class="eyebrow">Stock Details</p>
+                <h3>二、板块 · 产业链 · 炒作逻辑 · 走势数据</h3>
+              </div>
+              <span>Tushare daily / daily_basic / stock_basic</span>
+            </div>
+            <div class="table-frame">
+              <div class="screenshot-stock-tools">
+                <label class="search">
+                  <span>⌕</span>
+                  <input id="screenshotStockSearch" type="search" placeholder="搜索代码 / 名称 / 题材 / 板块 / 产业链" />
+                </label>
+                <label>
+                  <span>每页</span>
+                  <select id="screenshotStockPageSize">
+                    <option value="20">20</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                  </select>
+                </label>
+                <button id="screenshotStockPrev" class="secondary" type="button">上一页</button>
+                <span id="screenshotStockPageInfo">0 / 0</span>
+                <button id="screenshotStockNext" class="secondary" type="button">下一页</button>
+              </div>
+              <table class="screenshot-stock-table">
+                <thead>
+                  <tr>
+                    <th>股票</th><th>题材</th><th>板块</th><th>产业链逻辑</th><th>炒作逻辑</th>
+                    <th>走势</th><th>基础数据</th>
+                  </tr>
+                </thead>
+                <tbody id="screenshotStockRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+    `);
+  }
+}
+
+function ensureStockPoolUi() {
+  if (!document.querySelector('[data-view="stockPool"]')) {
+    const screenshotButton = document.querySelector('[data-view="screenshotStocks"]') || document.querySelector('[data-view="stockReview"]');
+    screenshotButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="stockPool">股票池库</button>`);
+  }
+  if (!document.querySelector("#stockPoolView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="stockPoolView" class="view">
+        <div class="stock-pool-shell">
+          <section class="screenshot-stock-hero">
+            <div>
+              <p class="eyebrow">Saved A-share Pool</p>
+              <h3>股票池库</h3>
+              <p>截图选股分析成功后会自动保存股票代码；这里可以手工新增、搜索、编辑标签/备注和删除。</p>
+            </div>
+            <div class="stock-pool-actions">
+              <label class="search">
+                <span>⌕</span>
+                <input id="stockPoolSearch" type="search" placeholder="搜索代码 / 名称 / 题材 / 标签 / 备注" />
+              </label>
+              <button id="stockPoolRefresh" class="secondary" type="button">刷新</button>
+            </div>
+          </section>
+          <form id="stockPoolForm" class="stock-pool-form">
+            <input name="tsCode" placeholder="603124.SH" required />
+            <input name="name" placeholder="股票名称" />
+            <input name="theme" placeholder="题材" />
+            <input name="sector" placeholder="板块" />
+            <input name="tags" placeholder="标签，如 铜/半导体材料" />
+            <input name="note" placeholder="备注" />
+            <button class="primary" type="submit">新增 / 保存</button>
+          </form>
+          <div id="stockPoolStatus" class="small"></div>
+          <div class="table-frame">
+            <table class="history-table stock-pool-table">
+              <thead>
+                <tr>
+                  <th>代码</th><th>名称</th><th>题材</th><th>板块</th><th>标签</th><th>备注</th><th>更新时间</th><th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="stockPoolRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    `);
+  }
+}
+
+function ensureAtrToolUi() {
+  if (!document.querySelector('[data-view="atrTool"]')) {
+    const poolButton = document.querySelector('[data-view="stockPool"]') || document.querySelector('[data-view="screenshotStocks"]');
+    poolButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="atrTool">ATR止盈止损</button>`);
+  }
+  if (!document.querySelector("#atrToolView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="atrToolView" class="view">
+        <div class="atr-tool-shell">
+          <section class="atr-hero">
+            <div>
+              <p class="eyebrow">ATR Trailing Stop</p>
+              <h3>ATR移动止损止盈</h3>
+              <p id="atrHeadline">输入股票代码或名称，从 Tushare 拉取日K/分钟K，生成买点、移动止损和止盈计划。</p>
+            </div>
+            <div class="atr-hero-badges">
+              <span>突破买点</span>
+              <span>ATR移动止损</span>
+              <span>R倍数止盈</span>
+            </div>
+          </section>
+          <section class="atr-workbench">
+            <form id="atrForm" class="atr-form">
+              <div class="atr-form-group primary-group">
+                <strong>标的与周期</strong>
+                <label>
+                  <span>股票</span>
+                  <input name="query" placeholder="603124.SH 或 江南新材" required />
+                  <small>输入完整代码、6位代码或股票名称。</small>
+                </label>
+                <label>
+                  <span>K线周期</span>
+                  <select name="timeframe">
+                    <option value="day">日K</option>
+                    <option value="60min">60分钟</option>
+                    <option value="30min">30分钟</option>
+                    <option value="15min">15分钟</option>
+                    <option value="5min">5分钟</option>
+                    <option value="1min">1分钟</option>
+                  </select>
+                  <small>日K适合波段，分钟K适合短线。</small>
+                </label>
+                <label>
+                  <span>K线数量</span>
+                  <input name="bars" type="number" value="240" min="80" max="1000" />
+                  <small>样本越多，均线和历史信号越稳定。</small>
+                </label>
+              </div>
+              <div class="atr-form-group">
+                <strong>风控参数</strong>
+                <label>
+                  <span>ATR周期</span>
+                  <input name="atrPeriod" type="number" value="14" min="2" max="60" />
+                  <small>平均真实波幅周期，常用14。</small>
+                </label>
+                <label>
+                  <span>ATR倍数</span>
+                  <input name="atrMultiplier" type="number" value="3" min="0.5" max="10" step="0.1" />
+                  <small>止损宽度，越大越能容忍波动。</small>
+                </label>
+                <label>
+                  <span>突破窗口</span>
+                  <input name="breakoutWindow" type="number" value="20" min="5" max="120" />
+                  <small>买点为突破过去N根K线高点。</small>
+                </label>
+                <label>
+                  <span>止盈R倍数</span>
+                  <input name="takeProfitR" type="number" value="2" min="0.5" max="10" step="0.1" />
+                  <small>按初始风险倍数止盈，2表示2R。</small>
+                </label>
+              </div>
+              <button class="primary" type="submit">生成买卖点</button>
+            </form>
+            <div class="atr-empty-state">
+              <strong>输出内容</strong>
+              <p>生成后会显示当前动作、观察买点、建议止损、建议止盈、历史信号和最近K线指标。</p>
+            </div>
+          </section>
+          <div id="atrMetrics" class="atr-metrics"></div>
+          <div class="atr-tables">
+            <section class="form-card">
+              <h3>历史买卖点</h3>
+              <div class="table-frame compact-frame">
+                <table class="history-table">
+                  <thead><tr><th>时间</th><th>类型</th><th>价格</th><th>原因</th><th>止损</th><th>止盈/收益</th></tr></thead>
+                  <tbody id="atrTradeRows"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="form-card">
+              <h3>最近K线指标</h3>
+              <div class="table-frame compact-frame">
+                <table class="history-table">
+                  <thead><tr><th>时间</th><th>收盘</th><th>ATR</th><th>MA快</th><th>MA慢</th><th>TR</th></tr></thead>
+                  <tbody id="atrBarRows"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
     `);
@@ -572,6 +983,8 @@ function renderStrategyDetailRow(row) {
               <article><span>止损</span><strong>${formatPrice(decision.stopLoss)}</strong></article>
               <article><span>目标</span><strong>${formatPrice(decision.takeProfit)}</strong></article>
               <article><span>仓位</span><strong>${number(decision.positionWeightPct).toFixed(1)}%</strong></article>
+              <article><span>财报期</span><strong>${formatCnReportDate(row.financialReportDate)}</strong></article>
+              <article><span>公告日</span><strong>${formatCnReportDate(row.financialAnnouncementDate)}</strong></article>
             </div>
           </section>
           <section>
@@ -595,6 +1008,9 @@ function renderStrategyDetailRow(row) {
               <span>RSI ${number(technical.rsi14).toFixed(1)}</span>
               <span>MACD柱 ${number(technical.macdHist).toFixed(3)}</span>
               <span>量比 ${number(technical.volumeRatio).toFixed(1)}</span>
+              <span>5日量比 ${number(technical.volumeRatio5 || technical.volumeRatio).toFixed(1)}</span>
+              <span>当日量 ${number(technical.latestVolume).toFixed(0)}</span>
+              <span>5日均量 ${number(technical.avg5Volume).toFixed(0)}</span>
               <span>ATR ${formatPrice(technical.atr14)}</span>
             </div>
           </section>
@@ -1470,11 +1886,16 @@ async function loadResearchSelection({ silent = false } = {}) {
       fetch("/api/research-selection/latest", { cache: "no-store" }),
       fetch("/api/research-reports", { cache: "no-store" })
     ]);
-    if (!selectionResponse.ok) throw new Error((await selectionResponse.json()).error || "读取研报选股结果失败");
     if (!reportsResponse.ok) throw new Error((await reportsResponse.json()).error || "读取研报库失败");
-    const selectionPayload = await selectionResponse.json();
+    if (selectionResponse.ok) {
+      const selectionPayload = await selectionResponse.json();
+      researchSelection = selectionPayload.selection || selectionPayload;
+    } else if (selectionResponse.status === 404) {
+      researchSelection = null;
+    } else {
+      throw new Error((await selectionResponse.json()).error || "读取研报选股结果失败");
+    }
     const reportsPayload = await reportsResponse.json();
-    researchSelection = selectionPayload.selection || null;
     researchReports = reportsPayload.reports || [];
     renderResearchSelection();
   } catch (error) {
@@ -1513,7 +1934,20 @@ async function runResearchSelectionAnalysis() {
     const response = await fetch("/api/research-selection/run", { method: "POST" });
     if (!response.ok) throw new Error((await response.json()).error || "研报分析失败");
     const payload = await response.json();
-    researchSelection = payload.selection || null;
+    researchSelection = payload.selection || payload || null;
+  });
+}
+
+async function runResearchSelectionAiAnalysis() {
+  const accepted = window.confirm(
+    "将把压缩后的研报片段、候选公司和证据摘录发送到 DeepSeek API 做结构化拆解。确认继续？"
+  );
+  if (!accepted) return;
+  await runResearchAction(els.runResearchAiSelection, "AI分析中...", async () => {
+    const response = await fetch("/api/research-selection/run-ai", { method: "POST" });
+    if (!response.ok) throw new Error((await response.json()).error || "DeepSeek AI分析失败");
+    const payload = await response.json();
+    researchSelection = payload.selection || payload || null;
   });
 }
 
@@ -1543,15 +1977,17 @@ function renderResearchSelection(reports = researchReports) {
   const candidates = researchSelection?.candidates || [];
   const themes = researchSelection?.themes || [];
   const aiStatus = researchSelection?.aiStatus || {};
+  const runDate = summary.runDate || researchSelection?.runDate || "-";
+  const generatedAt = summary.generatedAt || researchSelection?.generatedAt || "";
   els.researchSelectionHeadline.textContent = researchSelection
-    ? `最新批次 ${summary.runDate || "-"}：${candidates.length} 个候选，来自 ${summary.reportCount ?? 0} 份研报。`
+    ? `最新批次 ${runDate}：${candidates.length} 个候选，来自 ${summary.reportCount ?? 0} 份研报。`
     : "暂无研报选股结果。请先导入研报并运行分析。";
   els.researchSelectionMeta.innerHTML = [
     ["研报数", summary.reportCount ?? reports.length],
     ["候选数", candidates.length],
     ["AI状态", aiStatus.status || "unknown"],
     ["模型", researchSelection?.model || "-"],
-    ["更新时间", summary.generatedAt ? String(summary.generatedAt).slice(0, 19).replace("T", " ") : "-"]
+    ["更新时间", generatedAt ? String(generatedAt).slice(0, 19).replace("T", " ") : "-"]
   ].map(([label, value]) => `<article><span>${label}</span><strong>${escapeHtmlText(value)}</strong></article>`).join("");
 
   els.researchThemeGrid.innerHTML = themes.length
@@ -1608,6 +2044,7 @@ function renderResearchSelection(reports = researchReports) {
       renderResearchSelection(reports);
     });
   });
+  hydrateResearchKlines();
 }
 
 function renderResearchCandidateDetail(row) {
@@ -1635,7 +2072,8 @@ function renderResearchCandidateDetail(row) {
           </section>
           <section>
             <h4>研报证据</h4>
-            ${renderResearchEvidence(row.evidence)}
+            ${renderResearchScoreDetails(row.scoreDetails)}
+            ${renderResearchEvidenceV2(row.evidence)}
           </section>
           <section>
             <h4>技术面确认</h4>
@@ -1647,6 +2085,7 @@ function renderResearchCandidateDetail(row) {
               <span>RSI ${formatPrice(technical.technical?.rsi14)}</span>
               <span>量比 ${formatPrice(technical.technical?.volumeRatio)}</span>
             </div>
+            ${renderResearchKlineShell(row)}
           </section>
         </div>
       </td>
@@ -1654,11 +2093,183 @@ function renderResearchCandidateDetail(row) {
   `;
 }
 
+function renderResearchKlineShell(row) {
+  if (!row.tradable || !row.tsCode) return `<p class="small">未匹配 A 股代码，暂不展示 K 线。</p>`;
+  return `
+    <div class="research-kline-card">
+      <div class="research-kline-head">
+        <strong>近期走势 K线</strong>
+        <span>${escapeHtmlText(row.tsCode)} · 最近120个交易日</span>
+      </div>
+      <div class="research-kline-chart" data-kline-code="${escapeHtmlText(row.tsCode)}">加载K线...</div>
+    </div>
+  `;
+}
+
+function hydrateResearchKlines() {
+  document.querySelectorAll(".research-kline-chart[data-kline-code]").forEach((target) => {
+    const code = target.dataset.klineCode || "";
+    if (!code || target.dataset.loaded === "1") return;
+    target.dataset.loaded = "1";
+    loadResearchKline(code, target);
+  });
+}
+
+async function loadResearchKline(code, target) {
+  try {
+    let payload = researchKlineCache.get(code);
+    if (!payload) {
+      const response = await fetch(`/api/research-kline?ts_code=${encodeURIComponent(code)}&days=120`, { cache: "no-store" });
+      if (!response.ok) throw new Error((await response.json()).error || "K线读取失败");
+      payload = await response.json();
+      researchKlineCache.set(code, payload);
+    }
+    target.innerHTML = renderResearchKlineChart(payload?.bars || []);
+  } catch (error) {
+    target.innerHTML = `<div class="research-kline-empty">${escapeHtmlText(error.message || "K线加载失败")}</div>`;
+  }
+}
+
+function renderResearchKlineChart(bars) {
+  const rows = Array.isArray(bars) ? bars.filter((bar) => number(bar.high) > 0 && number(bar.low) > 0) : [];
+  if (rows.length < 10) return `<div class="research-kline-empty">K线样本不足</div>`;
+  const width = 720;
+  const height = 280;
+  const pad = { left: 42, right: 16, top: 14, bottom: 48 };
+  const priceBottom = 205;
+  const volumeTop = 222;
+  const plotWidth = width - pad.left - pad.right;
+  const highs = rows.map((bar) => number(bar.high));
+  const lows = rows.map((bar) => number(bar.low));
+  const maxPrice = Math.max(...highs);
+  const minPrice = Math.min(...lows);
+  const priceRange = Math.max(maxPrice - minPrice, 0.01);
+  const maxVolume = Math.max(...rows.map((bar) => number(bar.volume)), 1);
+  const step = plotWidth / rows.length;
+  const candleWidth = Math.max(2.4, Math.min(8, step * 0.58));
+  const closes = rows.map((bar) => number(bar.close));
+  const ma20 = movingAverage(closes, 20);
+  const ma60 = movingAverage(closes, 60);
+  const xFor = (index) => pad.left + index * step + step / 2;
+  const yFor = (price) => pad.top + (maxPrice - price) / priceRange * (priceBottom - pad.top);
+  const volumeY = (volume) => height - pad.bottom - (volume / maxVolume) * (height - pad.bottom - volumeTop);
+  const priceTicks = [maxPrice, minPrice + priceRange * 0.5, minPrice];
+  const dateLabels = [rows[0], rows[Math.floor(rows.length / 2)], rows[rows.length - 1]];
+  const candles = rows.map((bar, index) => {
+    const open = number(bar.open);
+    const close = number(bar.close);
+    const x = xFor(index);
+    const up = close >= open;
+    const color = up ? "#d14b3f" : "#178a5c";
+    const yOpen = yFor(open);
+    const yClose = yFor(close);
+    const bodyY = Math.min(yOpen, yClose);
+    const bodyHeight = Math.max(Math.abs(yClose - yOpen), 1);
+    const volumeHeight = height - pad.bottom - volumeY(number(bar.volume));
+    return `
+      <line x1="${x.toFixed(2)}" x2="${x.toFixed(2)}" y1="${yFor(number(bar.high)).toFixed(2)}" y2="${yFor(number(bar.low)).toFixed(2)}" stroke="${color}" stroke-width="1" />
+      <rect x="${(x - candleWidth / 2).toFixed(2)}" y="${bodyY.toFixed(2)}" width="${candleWidth.toFixed(2)}" height="${bodyHeight.toFixed(2)}" fill="${color}" rx="0.8" />
+      <rect x="${(x - candleWidth / 2).toFixed(2)}" y="${volumeY(number(bar.volume)).toFixed(2)}" width="${candleWidth.toFixed(2)}" height="${Math.max(volumeHeight, 1).toFixed(2)}" fill="${color}" opacity="0.24" />
+    `;
+  }).join("");
+  return `
+    <svg class="research-kline-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="最近K线图">
+      <rect x="0" y="0" width="${width}" height="${height}" fill="#fbfffd" />
+      ${priceTicks.map((tick) => `
+        <line x1="${pad.left}" x2="${width - pad.right}" y1="${yFor(tick).toFixed(2)}" y2="${yFor(tick).toFixed(2)}" stroke="#e2ece7" />
+        <text x="8" y="${(yFor(tick) + 4).toFixed(2)}" fill="#6f7973" font-size="11">${formatPrice(tick)}</text>
+      `).join("")}
+      <line x1="${pad.left}" x2="${width - pad.right}" y1="${volumeTop}" y2="${volumeTop}" stroke="#edf1ef" />
+      ${candles}
+      ${renderMaPath(ma20, xFor, yFor, "#315f9b")}
+      ${renderMaPath(ma60, xFor, yFor, "#9d6a16")}
+      ${dateLabels.map((bar, index) => `
+        <text x="${index === 0 ? pad.left : index === 1 ? width / 2 : width - pad.right - 58}" y="${height - 14}" fill="#6f7973" font-size="11">${formatKlineDate(bar.date)}</text>
+      `).join("")}
+      <text x="${width - 144}" y="22" fill="#315f9b" font-size="11">MA20</text>
+      <text x="${width - 94}" y="22" fill="#9d6a16" font-size="11">MA60</text>
+    </svg>
+  `;
+}
+
+function renderMaPath(values, xFor, yFor, color) {
+  const points = values
+    .map((value, index) => (value ? `${xFor(index).toFixed(2)},${yFor(value).toFixed(2)}` : ""))
+    .filter(Boolean);
+  if (points.length < 2) return "";
+  return `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />`;
+}
+
+function movingAverage(values, windowSize) {
+  return values.map((_, index) => {
+    if (index + 1 < windowSize) return null;
+    const slice = values.slice(index + 1 - windowSize, index + 1);
+    return slice.reduce((sum, value) => sum + number(value), 0) / windowSize;
+  });
+}
+
+function formatKlineDate(value) {
+  const text = String(value || "");
+  return /^\d{8}$/.test(text) ? `${text.slice(4, 6)}/${text.slice(6, 8)}` : text.slice(0, 10);
+}
+
+function formatCnReportDate(value) {
+  const text = String(value || "").trim();
+  if (!text) return "-";
+  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  return text;
+}
+
+function renderResearchScoreDetails(details) {
+  if (!details) return "";
+  const groups = [
+    ["主线", details.mainline],
+    ["涨价", details.priceLogic],
+    ["壁垒", details.barrier],
+    ["公司", details.companyEvidence]
+  ].filter(([, items]) => Array.isArray(items) && items.length);
+  if (!groups.length) return "";
+  return `
+    <div class="research-score-details">
+      <strong>评分依据</strong>
+      ${groups.map(([label, items]) => `
+        <p><span>${escapeHtmlText(label)}：</span>${items.map((item) => escapeHtmlText(item)).join("；")}</p>
+      `).join("")}
+      ${details.note ? `<small>${escapeHtmlText(details.note)}</small>` : ""}
+    </div>
+  `;
+}
+
 function renderResearchEvidence(items) {
   if (!Array.isArray(items) || !items.length) return "<p>暂无研报摘录。</p>";
-  return `<ul>${items.map((item) => `
+  return `<ul class="research-evidence-list">${items.map((item) => `
     <li><strong>${escapeHtmlText(item.reportTitle || `报告 ${item.reportId || ""}`)}</strong>：${escapeHtmlText(item.excerpt || "-")}</li>
   `).join("")}</ul>`;
+}
+
+function renderResearchEvidenceV2(items) {
+  if (!Array.isArray(items) || !items.length) return "<p>暂无研报摘录。</p>";
+  return `<ul class="research-evidence-list">${items.map((item) => `
+    <li>
+      <div class="research-evidence-meta">
+        <strong>${escapeHtmlText(item.reportTitle || `报告 ${item.reportId || ""}`)}</strong>
+        <span>${escapeHtmlText(formatResearchEvidenceDate(item.reportDate) || "报告日期未识别")}</span>
+        ${item.broker ? `<span>${escapeHtmlText(item.broker)}</span>` : ""}
+      </div>
+      <p>${escapeHtmlText(item.excerpt || "-")}</p>
+      ${item.fileName ? `<small>${escapeHtmlText(item.fileName)}</small>` : ""}
+    </li>
+  `).join("")}</ul>`;
+}
+
+function formatResearchEvidenceDate(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? text.slice(0, 20) : date.toISOString().slice(0, 10);
 }
 
 function renderResearchSelectionError(message) {
@@ -1674,6 +2285,646 @@ function researchStatusTone(status) {
   if (status === "duplicate") return "cream";
   if (String(status || "").includes("failed")) return "red";
   return "orange";
+}
+
+async function loadResearchBrief({ silent = false } = {}) {
+  try {
+    const response = await fetch("/api/research-brief/latest", { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.json()).error || "主线内参生成失败");
+    researchBrief = await response.json();
+    renderResearchBrief();
+  } catch (error) {
+    if (!silent) alert(error.message);
+  }
+}
+
+async function runDatayesHotReports() {
+  const keywords = document.querySelector("#datayesKeywords")?.value || "";
+  const button = document.querySelector("#runDatayesHotReports");
+  const previous = button?.textContent || "";
+  try {
+    if (button) {
+      button.disabled = true;
+      button.textContent = "任务运行中...";
+    }
+    const response = await fetch("/api/datayes/hot-reports/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keywords, windowDays: 7 })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "热门研报任务失败");
+    const payload = await response.json();
+    researchBrief = payload.brief || null;
+    renderResearchBrief();
+    alert(payload.message || "任务已完成");
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = previous;
+    }
+  }
+}
+
+async function runDatayesHotReportsV2() {
+  const keywords = document.querySelector("#datayesKeywords")?.value || "";
+  const button = document.querySelector("#runDatayesHotReports");
+  const previous = button?.textContent || "";
+  try {
+    if (button) {
+      button.disabled = true;
+      button.textContent = "生成脚本中...";
+    }
+    const response = await fetch("/api/datayes/hot-reports/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keywords, windowDays: 7, limit: 8 })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "热门研报任务失败");
+    const payload = await response.json();
+    researchBrief = payload.brief || null;
+    const scriptBox = document.querySelector("#datayesCollectorScript");
+    if (scriptBox && payload.collectorScript) {
+      scriptBox.value = payload.collectorScript;
+      try {
+        await navigator.clipboard.writeText(payload.collectorScript);
+      } catch {
+        // Clipboard may be blocked; the generated script remains selectable.
+      }
+    }
+    renderResearchBrief();
+    alert(payload.collectorScript
+      ? "采集脚本已生成。请到已登录的萝卜投研搜索结果页打开控制台粘贴执行；PDF 会回传到本系统。"
+      : (payload.message || "任务已完成"));
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = previous;
+    }
+  }
+}
+
+function renderResearchBrief() {
+  if (!document.querySelector("#researchBriefView")) return;
+  const brief = researchBrief;
+  if (!brief) {
+    document.querySelector("#briefMetricGrid").innerHTML = "";
+    document.querySelector("#briefAlert").innerHTML = "等待生成主线内参。";
+    return;
+  }
+  document.querySelector("#briefSubtitle").textContent = `生成时间 ${formatResearchEvidenceDate(brief.generatedAt)} · ${brief.source || "research-db"}`;
+  document.querySelector("#briefMetricGrid").innerHTML = (brief.metrics || []).map((metric) => `
+    <article>
+      <span>${escapeHtmlText(metric.label)}</span>
+      <strong>${escapeHtmlText(metric.value)}</strong>
+    </article>
+  `).join("");
+  document.querySelector("#briefAlert").innerHTML = `<strong>主线提示</strong><p>${escapeHtmlText(brief.alert || "-")}</p>`;
+  document.querySelector("#briefTimeline").innerHTML = (brief.themes || []).map((theme, index) => `
+    <article class="brief-timeline-item tone-${escapeHtmlText(theme.tone || "blue")}">
+      <div class="brief-date">${index < 3 ? "6/" + String(15 - index).padStart(2, "0") : "近7日"}</div>
+      <div>
+        <h4>${escapeHtmlText(theme.title)}</h4>
+        <p>${escapeHtmlText((theme.bullets || [])[0] || theme.subtitle || "")}</p>
+        <small>${escapeHtmlText((theme.reports || []).slice(0, 2).join(" / ") || "等待更多研报证据")}</small>
+      </div>
+    </article>
+  `).join("");
+  document.querySelector("#briefHotReports").innerHTML = (brief.hotReports || []).map((report) => `
+    <article>
+      <div>
+        <strong>${escapeHtmlText(report.title)}</strong>
+        <p>${escapeHtmlText(report.broker || "-")} · ${escapeHtmlText(report.date || "-")} · ${escapeHtmlText(report.status || "-")}</p>
+      </div>
+      <span>${number(report.heat).toFixed(0)}</span>
+    </article>
+  `).join("");
+  document.querySelector("#briefMarketStructure").innerHTML = (brief.marketStructure || []).map((item) => `
+    <article>
+      <strong>${escapeHtmlText(item.title)}</strong>
+      <p>${escapeHtmlText(item.body)}</p>
+    </article>
+  `).join("");
+  document.querySelector("#briefChainSections").innerHTML = (brief.chainSections || []).map((section) => `
+    <section class="brief-chain-section tone-${escapeHtmlText(section.tone || "blue")}">
+      <h3>${escapeHtmlText(section.title)}</h3>
+      <div class="brief-chain-grid">
+        ${(section.cards || []).map((card) => `
+          <article>
+            <strong>${escapeHtmlText(card.name)} ${card.code ? `<small>${escapeHtmlText(card.code)}</small>` : ""}</strong>
+            <h4>${escapeHtmlText(card.title || "-")}</h4>
+            <p>${escapeHtmlText(card.body || "-")}</p>
+            <div>${(card.tags || []).map((tag) => `<span>${escapeHtmlText(tag)}</span>`).join("")}</div>
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `).join("");
+}
+
+async function loadStockReview({ silent = false } = {}) {
+  const codes = document.querySelector("#stockReviewCodes")?.value || "";
+  try {
+    const query = codes.trim() ? `?codes=${encodeURIComponent(codes)}` : "";
+    const response = await fetch(`/api/research-stock-review${query}`, { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.json()).error || "联合复盘生成失败");
+    stockReview = await response.json();
+    renderStockReview();
+  } catch (error) {
+    if (!silent) alert(error.message);
+  }
+}
+
+function renderStockReview() {
+  if (!document.querySelector("#stockReviewView") || !stockReview) return;
+  document.querySelector("#stockReviewTitle").textContent = stockReview.title || "联合投研复盘";
+  document.querySelector("#stockReviewSubtitle").textContent = stockReview.summary || "等待生成复盘。";
+  document.querySelector("#stockReviewCards").innerHTML = (stockReview.cards || []).map((card, index) => `
+    <article class="stock-core-card accent-${index % 3}">
+      <div><span>${escapeHtmlText(card.badge || "跟踪")}</span><strong>${escapeHtmlText(card.name)}</strong><small>${escapeHtmlText(card.code || "")}</small></div>
+      <dl>
+        <dt>${escapeHtmlText(card.industry || "-")}</dt><dd>${escapeHtmlText(card.theme || "-")}</dd>
+        <dt>${card.volumeRatio ? Number(card.volumeRatio).toFixed(2) : "-"}</dt><dd>量比</dd>
+        <dt>${card.score ? Number(card.score).toFixed(1) : "-"}</dt><dd>综合分</dd>
+      </dl>
+      <p>${escapeHtmlText(card.coreLogic || "-")}</p>
+    </article>
+  `).join("");
+  document.querySelector("#stockReviewChain").innerHTML = (stockReview.chain || []).map((item, index) => `
+    <article>
+      <strong>${escapeHtmlText(item.stage)}</strong>
+      <p>${(item.companies || []).map((name) => `<span>${escapeHtmlText(name)}</span>`).join("")}</p>
+    </article>
+    ${index < (stockReview.chain || []).length - 1 ? "<b>→</b>" : ""}
+  `).join("");
+  document.querySelector("#stockReviewComparison").innerHTML = (stockReview.comparison || []).map((row) => `
+    <tr>
+      <td><strong>${escapeHtmlText(row.stock)}</strong></td>
+      <td>${escapeHtmlText(row.product)}</td>
+      <td>${escapeHtmlText(row.position)}</td>
+      <td>${escapeHtmlText(row.logic)}</td>
+      <td>${escapeHtmlText(row.volume)}</td>
+      <td>${escapeHtmlText(row.evidence)}</td>
+      <td>${escapeHtmlText(row.score)}</td>
+    </tr>
+  `).join("");
+  const focus = stockReview.focus || {};
+  document.querySelector("#stockReviewFocusTitle").textContent = focus.title ? `三、${focus.title}` : "三、重点拆解";
+  document.querySelector("#stockReviewFocus").innerHTML = (focus.points || []).map((point) => `<p>${escapeHtmlText(point)}</p>`).join("");
+  document.querySelector("#stockReviewQna").innerHTML = (stockReview.qna || []).map((item, index) => `
+    <article>
+      <strong>${index + 1}. ${escapeHtmlText(item.q)}</strong>
+      <p>${escapeHtmlText(item.a)}</p>
+    </article>
+  `).join("");
+  document.querySelector("#stockReviewPriority").innerHTML = (stockReview.priority || []).map((item) => `
+    <article>
+      <span>${item.rank}</span>
+      <strong>${escapeHtmlText(item.stock)}</strong>
+      <em>${escapeHtmlText(item.action)}</em>
+      <p>${escapeHtmlText(item.logic)}</p>
+      <small>${escapeHtmlText(item.evidence)}</small>
+    </article>
+  `).join("");
+  document.querySelector("#stockReviewRisks").innerHTML = (stockReview.risks || []).map((risk) => `<li>${escapeHtmlText(risk)}</li>`).join("");
+}
+
+async function analyzeScreenshotStocks() {
+  if (!els.analyzeScreenshotStocks) return;
+  const files = Array.from(els.screenshotStockImages?.files || []);
+  const text = els.screenshotStockText?.value || "";
+  if (!files.length && !text.trim()) {
+    alert("请上传截图，或输入股票代码/股票名称。");
+    return;
+  }
+  const form = new FormData();
+  files.forEach((file) => form.append("images", file));
+  form.append("ocrText", text);
+  const original = els.analyzeScreenshotStocks.textContent;
+  els.analyzeScreenshotStocks.disabled = true;
+  els.analyzeScreenshotStocks.textContent = "分析中...";
+  if (els.screenshotStockHeadline) els.screenshotStockHeadline.textContent = "正在识别截图并请求 Tushare 数据...";
+  try {
+    const response = await fetch("/api/screenshot-stocks/analyze", { method: "POST", body: form });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "截图股票池分析失败");
+    screenshotStockAnalysis = payload;
+    screenshotAgentAnswer = null;
+    screenshotStockPage = 1;
+    renderScreenshotStockAnalysis();
+    if (els.screenshotAgentAnswer) els.screenshotAgentAnswer.innerHTML = "";
+  } catch (error) {
+    alert(error.message);
+    if (els.screenshotStockHeadline) els.screenshotStockHeadline.textContent = error.message;
+  } finally {
+    els.analyzeScreenshotStocks.disabled = false;
+    els.analyzeScreenshotStocks.textContent = original;
+  }
+}
+
+function renderScreenshotStockAnalysis() {
+  if (!document.querySelector("#screenshotStocksView")) return;
+  const payload = screenshotStockAnalysis;
+  if (!payload) {
+    if (els.screenshotThemeGrid) els.screenshotThemeGrid.innerHTML = "";
+    if (els.screenshotStockRows) els.screenshotStockRows.innerHTML = `<tr><td colspan="7">等待上传截图或粘贴股票代码。</td></tr>`;
+    return;
+  }
+  const summary = payload.summary || {};
+  if (els.screenshotStockHeadline) {
+    els.screenshotStockHeadline.textContent = `已识别 ${summary.stockCount || 0} 只股票，分为 ${summary.themeCount || 0} 个题材。`;
+  }
+  if (els.screenshotStockMeta) {
+    const aiStatus = payload.aiStatus || {};
+    els.screenshotStockMeta.innerHTML = [
+      ["交易日", summary.tradeDate || "-"],
+      ["数据源", summary.source || "-"],
+      ["DeepSeek拆链", aiStatus.status === "completed" ? `已接入 ${aiStatus.model || ""}` : aiStatus.status || "skipped"],
+      ["生成时间", formatResearchEvidenceDate(summary.generatedAt) || "-"],
+      ["异常", summary.error || aiStatus.error || aiStatus.reason || "无"]
+    ].map(([label, value]) => `<article><span>${label}</span><strong>${escapeHtmlText(value)}</strong></article>`).join("");
+  }
+  if (els.screenshotOcrStatus) {
+    const ocr = payload.ocr || {};
+    els.screenshotOcrStatus.innerHTML = ocr.error
+      ? `<strong>OCR提示</strong><p>${escapeHtmlText(ocr.error)}。可继续使用文本框粘贴识别结果。</p>`
+      : `<strong>OCR状态</strong><p>${escapeHtmlText(ocr.engine || "none")} ${ocr.text ? "已返回文本" : "未返回文本，已使用文本框内容或代码列表。"}</p>`;
+  }
+  if (els.screenshotThemeGrid) {
+    els.screenshotThemeGrid.innerHTML = (payload.themes || []).length
+      ? payload.themes.map((theme) => `
+        <article>
+          <span>${theme.count || 0}只</span>
+          <strong>${escapeHtmlText(theme.theme || "-")}</strong>
+          <p>${escapeHtmlText(theme.logic || "-")}</p>
+          <small>${escapeHtmlText((theme.stocks || []).join(" / "))}</small>
+        </article>
+      `).join("")
+      : `<article><strong>暂无题材分组</strong><p>等待识别股票池。</p></article>`;
+  }
+  if (els.screenshotStockRows) {
+    const filteredStocks = filterScreenshotStocks(payload.stocks || []);
+    const totalPages = Math.max(1, Math.ceil(filteredStocks.length / screenshotStockPageSize));
+    screenshotStockPage = Math.min(Math.max(1, screenshotStockPage), totalPages);
+    const start = (screenshotStockPage - 1) * screenshotStockPageSize;
+    const pageRows = filteredStocks.slice(start, start + screenshotStockPageSize);
+    els.screenshotStockRows.innerHTML = pageRows.length
+      ? pageRows.map((stock) => renderScreenshotStockRow(stock)).join("")
+      : `<tr><td colspan="7">没有匹配的股票。</td></tr>`;
+    updateScreenshotStockPager(filteredStocks.length, totalPages);
+  }
+}
+
+function filterScreenshotStocks(stocks) {
+  const keyword = screenshotStockSearch.trim().toLowerCase();
+  if (!keyword) return stocks;
+  return stocks.filter((stock) => screenshotStockSearchText(stock).includes(keyword));
+}
+
+function screenshotStockSearchText(stock) {
+  const chain = stock.deepseekChain || stock.chain || {};
+  return [
+    stock.tsCode,
+    stock.name,
+    stock.theme,
+    stock.sector,
+    stock.area,
+    stock.market,
+    stock.speculationLogic,
+    chain.chainSegment,
+    chain.upstream,
+    chain.midstream,
+    chain.downstream,
+    chain.evidence,
+    stock.trend?.state
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function updateScreenshotStockPager(totalRows, totalPages) {
+  if (els.screenshotStockPageInfo) {
+    const start = totalRows ? (screenshotStockPage - 1) * screenshotStockPageSize + 1 : 0;
+    const end = Math.min(totalRows, screenshotStockPage * screenshotStockPageSize);
+    els.screenshotStockPageInfo.textContent = `${start}-${end} / ${totalRows} · 第 ${screenshotStockPage}/${totalPages} 页`;
+  }
+  if (els.screenshotStockPrev) els.screenshotStockPrev.disabled = screenshotStockPage <= 1;
+  if (els.screenshotStockNext) els.screenshotStockNext.disabled = screenshotStockPage >= totalPages;
+}
+
+async function askScreenshotAgent(question) {
+  if (!screenshotStockAnalysis) {
+    alert("请先运行一次截图选股分析，再使用 AI 问答。");
+    return;
+  }
+  const prompt = String(question || els.screenshotAgentQuestion?.value || "").trim();
+  if (!prompt) {
+    alert("请输入问题。");
+    return;
+  }
+  const buttons = [els.screenshotAgentAsk, els.screenshotAgentSummary, els.screenshotAgentLeaders].filter(Boolean);
+  buttons.forEach((button) => { button.disabled = true; });
+  if (els.screenshotAgentAnswer) els.screenshotAgentAnswer.innerHTML = `<p>TradingAgents-style 助手正在读取当前股票池和 Tushare 数据...</p>`;
+  try {
+    const response = await fetch("/api/screenshot-stocks/agent", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: prompt, analysis: screenshotStockAnalysis })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "AI问答失败");
+    screenshotAgentAnswer = payload;
+    renderScreenshotAgentAnswer();
+  } catch (error) {
+    if (els.screenshotAgentAnswer) els.screenshotAgentAnswer.innerHTML = `<p>${escapeHtmlText(error.message)}</p>`;
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+function renderScreenshotAgentAnswer() {
+  const target = els.screenshotAgentAnswer;
+  if (!target || !screenshotAgentAnswer) return;
+  const result = screenshotAgentAnswer;
+  target.innerHTML = `
+    <article>
+      <strong>${escapeHtmlText(result.agent || "TradingAgents-style")} ${result.model ? `<small>${escapeHtmlText(result.model)}</small>` : ""}</strong>
+      <p>${escapeHtmlText(result.answer || "-")}</p>
+    </article>
+    ${renderScreenshotAgentList("研究要点", result.summaryBullets)}
+    ${renderScreenshotLeaderCandidates(result.leaderCandidates)}
+    ${renderScreenshotAgentList("后续问题", result.followUps)}
+    ${renderScreenshotAgentList("数据来源", result.dataUsed)}
+    ${renderScreenshotAgentList("限制", result.caveats)}
+  `;
+}
+
+function renderScreenshotAgentList(title, items) {
+  const rows = Array.isArray(items) ? items.filter(Boolean) : [];
+  if (!rows.length) return "";
+  return `
+    <section>
+      <h4>${escapeHtmlText(title)}</h4>
+      <ul>${rows.map((item) => `<li>${escapeHtmlText(typeof item === "string" ? item : JSON.stringify(item))}</li>`).join("")}</ul>
+    </section>
+  `;
+}
+
+function renderScreenshotLeaderCandidates(items) {
+  const rows = Array.isArray(items) ? items.filter(Boolean).slice(0, 12) : [];
+  if (!rows.length) return "";
+  return `
+    <section>
+      <h4>候选龙头</h4>
+      <div class="screenshot-agent-leaders">
+        ${rows.map((item, index) => `
+          <article>
+            <span>${index + 1}</span>
+            <strong>${escapeHtmlText(item.name || "-")} <small>${escapeHtmlText(item.tsCode || "")}</small></strong>
+            <p>${escapeHtmlText(item.reason || item.rankLogic || item.industry || item.theme || "-")}</p>
+            ${item.leaderScore ? `<small>score ${escapeHtmlText(item.leaderScore)}</small>` : ""}
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+function renderScreenshotStockRow(stock) {
+  const basic = stock.basic || {};
+  const trend = stock.trend || {};
+  const baseChain = stock.chain || {};
+  const deepseekChain = stock.deepseekChain || {};
+  const chain = deepseekChain.upstream || deepseekChain.midstream || deepseekChain.downstream ? deepseekChain : baseChain;
+  return `
+    <tr>
+      <td><strong>${escapeHtmlText(stock.name || "-")}</strong><small>${escapeHtmlText(stock.tsCode || "")}</small></td>
+      <td>${strategyPill(stock.theme || "-", "neutral")}</td>
+      <td>${escapeHtmlText(stock.sector || "-")}<small>${escapeHtmlText([stock.area, stock.market].filter(Boolean).join(" / "))}</small></td>
+      <td>
+        <strong>${deepseekChain.upstream || deepseekChain.midstream || deepseekChain.downstream ? "DeepSeek拆链" : "规则拆链"}</strong>
+        ${chain.chainSegment ? `<small>环节：${escapeHtmlText(chain.chainSegment)}</small>` : ""}
+        <p>${escapeHtmlText(chain.upstream || "-")}</p>
+        <p>${escapeHtmlText(chain.midstream || "-")}</p>
+        <p>${escapeHtmlText(chain.downstream || "-")}</p>
+        ${chain.evidence ? `<small>依据：${escapeHtmlText(chain.evidence)}</small>` : ""}
+      </td>
+      <td>${escapeHtmlText(stock.speculationLogic || "-")}</td>
+      <td>
+        <strong>${escapeHtmlText(trend.state || "-")}</strong>
+        <small>20日 ${formatSignedPct(trend.return20)} / 60日 ${formatSignedPct(trend.return60)}</small>
+        <small>MA5 ${formatPrice(trend.ma5)} · MA20 ${formatPrice(trend.ma20)} · MA60 ${formatPrice(trend.ma60)}</small>
+        <small>距60日高点 ${formatSignedPct(trend.distanceFromHigh60)}</small>
+      </td>
+      <td>
+        <small>收盘 ${formatPrice(basic.close)} / 涨跌 ${formatSignedPct(basic.pctChg)}</small>
+        <small>换手 ${formatPct(basic.turnoverRate)} / 量比 ${formatPrice(basic.volumeRatio)}</small>
+        <small>PE ${formatPrice(basic.peTtm)} / PB ${formatPrice(basic.pb)}</small>
+        <small>市值 ${basic.totalMv ? compactCn(basic.totalMv * 10000) : "-"}</small>
+      </td>
+    </tr>
+  `;
+}
+
+async function loadStockPool({ silent = false } = {}) {
+  if (!els.stockPoolRows) return;
+  const query = els.stockPoolSearch?.value || "";
+  try {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    params.set("limit", "1000");
+    const response = await fetch(`/api/screenshot-stock-pool?${params.toString()}`, { cache: "no-store" });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "股票池读取失败");
+    stockPoolRows = payload.stocks || [];
+    renderStockPool();
+  } catch (error) {
+    if (!silent) alert(error.message);
+    if (els.stockPoolStatus) els.stockPoolStatus.textContent = error.message;
+  }
+}
+
+function renderStockPool() {
+  if (!els.stockPoolRows) return;
+  if (els.stockPoolStatus) {
+    els.stockPoolStatus.textContent = `共 ${stockPoolRows.length} 条记录。截图选股分析成功后会自动入库。`;
+  }
+  els.stockPoolRows.innerHTML = stockPoolRows.length
+    ? stockPoolRows.map((row) => `
+      <tr data-code="${escapeHtmlText(row.tsCode)}">
+        <td><strong>${escapeHtmlText(row.tsCode)}</strong><small>${escapeHtmlText(row.source || "")}</small></td>
+        <td><input data-field="name" value="${escapeHtmlAttr(row.name)}" /></td>
+        <td><input data-field="theme" value="${escapeHtmlAttr(row.theme)}" /></td>
+        <td><input data-field="sector" value="${escapeHtmlAttr(row.sector)}" /></td>
+        <td><input data-field="tags" value="${escapeHtmlAttr(row.tags)}" /></td>
+        <td><input data-field="note" value="${escapeHtmlAttr(row.note)}" /></td>
+        <td><small>${escapeHtmlText(formatResearchEvidenceDate(row.updatedAt) || "-")}</small></td>
+        <td>
+          <button class="secondary stock-pool-save" type="button">保存</button>
+          <button class="secondary stock-pool-delete" type="button">删除</button>
+        </td>
+      </tr>
+    `).join("")
+    : `<tr><td colspan="8">股票池为空。可先运行截图选股分析，或在上方手工新增。</td></tr>`;
+  document.querySelectorAll(".stock-pool-save").forEach((button) => {
+    button.addEventListener("click", () => saveStockPoolRow(button.closest("tr")));
+  });
+  document.querySelectorAll(".stock-pool-delete").forEach((button) => {
+    button.addEventListener("click", () => deleteStockPoolRow(button.closest("tr")));
+  });
+}
+
+async function saveStockPoolForm(event) {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  await saveStockPoolPayload({
+    tsCode: String(data.get("tsCode") || "").trim().toUpperCase(),
+    name: String(data.get("name") || "").trim(),
+    theme: String(data.get("theme") || "").trim(),
+    sector: String(data.get("sector") || "").trim(),
+    tags: String(data.get("tags") || "").trim(),
+    note: String(data.get("note") || "").trim()
+  });
+  event.currentTarget.reset();
+}
+
+async function saveStockPoolRow(row) {
+  if (!row) return;
+  const payload = { tsCode: row.dataset.code };
+  row.querySelectorAll("input[data-field]").forEach((input) => {
+    payload[input.dataset.field] = input.value.trim();
+  });
+  await saveStockPoolPayload(payload);
+}
+
+async function saveStockPoolPayload(payload) {
+  const response = await fetch("/api/screenshot-stock-pool", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "保存失败");
+  await loadStockPool({ silent: true });
+}
+
+async function deleteStockPoolRow(row) {
+  if (!row) return;
+  const tsCode = row.dataset.code;
+  if (!window.confirm(`删除 ${tsCode}？`)) return;
+  const response = await fetch(`/api/screenshot-stock-pool/${encodeURIComponent(tsCode)}`, { method: "DELETE" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "删除失败");
+  await loadStockPool({ silent: true });
+}
+
+async function runAtrTool(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const payload = {
+    query: String(data.get("query") || "").trim(),
+    timeframe: String(data.get("timeframe") || "day"),
+    bars: Number(data.get("bars") || 240),
+    atrPeriod: Number(data.get("atrPeriod") || 14),
+    atrMultiplier: Number(data.get("atrMultiplier") || 3),
+    breakoutWindow: Number(data.get("breakoutWindow") || 20),
+    takeProfitR: Number(data.get("takeProfitR") || 2)
+  };
+  const button = form.querySelector("button[type='submit']");
+  const original = button?.textContent || "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "计算中...";
+  }
+  if (els.atrHeadline) els.atrHeadline.textContent = "正在从 Tushare 拉取K线并计算 ATR...";
+  try {
+    const response = await fetch("/api/atr-trailing-stop", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || "ATR计算失败");
+    atrResult = result;
+    renderAtrTool();
+  } catch (error) {
+    if (els.atrHeadline) els.atrHeadline.textContent = error.message;
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+}
+
+function renderAtrTool() {
+  if (!document.querySelector("#atrToolView") || !atrResult) return;
+  const stock = atrResult.stock || {};
+  const summary = atrResult.summary || {};
+  const action = summary.action || {};
+  if (els.atrHeadline) {
+    els.atrHeadline.textContent = `${stock.name || "-"} ${stock.tsCode || ""} · ${summary.trendState || "-"} · ${action.label || "-"}`;
+  }
+  if (els.atrMetrics) {
+    els.atrMetrics.innerHTML = [
+      ["最新收盘", formatPrice(summary.latestClose), "最近一根K线的收盘价。"],
+      ["ATR", `${formatPrice(summary.atr)} (${formatPct(summary.atrPct)})`, "平均真实波幅，衡量当前波动大小。"],
+      ["观察买点", formatPrice(summary.buyTrigger), "突破窗口内前高，收盘突破才触发买点。"],
+      ["建议止损", formatPrice(summary.suggestedStop), "按最新收盘价和ATR倍数计算的保护价。"],
+      ["建议止盈", formatPrice(summary.suggestedTarget), "按止盈R倍数计算的目标价。"],
+      ["当前动作", action.label || "-", "当前K线结构给出的操作状态。"]
+    ].map(([label, value, help]) => `<article><span>${label}</span><strong>${escapeHtmlText(value)}</strong><small>${escapeHtmlText(help)}</small></article>`).join("") +
+      `<section><strong>计划说明</strong><p>${escapeHtmlText(action.message || "-")}</p></section>`;
+  }
+  if (els.atrTradeRows) {
+    const trades = atrResult.trades || [];
+    els.atrTradeRows.innerHTML = trades.length
+      ? trades.slice().reverse().map((trade) => `
+        <tr>
+          <td>${escapeHtmlText(trade.datetime || "-")}</td>
+          <td>${strategyPill(formatAtrTradeType(trade.type), atrTradeTone(trade.type))}</td>
+          <td>${formatPrice(trade.price)}</td>
+          <td>${escapeHtmlText(trade.reason || "-")}</td>
+          <td>${trade.stop ? formatPrice(trade.stop) : "-"}</td>
+          <td>${trade.target ? formatPrice(trade.target) : trade.returnPct !== undefined ? formatSignedPct(trade.returnPct) : "-"}</td>
+        </tr>
+      `).join("")
+      : `<tr><td colspan="6">暂无历史信号。可能尚未出现突破买点。</td></tr>`;
+  }
+  if (els.atrBarRows) {
+    const bars = atrResult.bars || [];
+    els.atrBarRows.innerHTML = bars.slice(-30).reverse().map((bar) => `
+      <tr>
+        <td>${escapeHtmlText(bar.datetime || "-")}</td>
+        <td>${formatPrice(bar.close)}</td>
+        <td>${formatPrice(bar.atr)}</td>
+        <td>${formatPrice(bar.maFast)}</td>
+        <td>${formatPrice(bar.maSlow)}</td>
+        <td>${formatPrice(bar.tr)}</td>
+      </tr>
+    `).join("");
+  }
+}
+
+function formatAtrTradeType(type) {
+  if (type === "buy") return "买入";
+  if (type === "sell") return "止损";
+  if (type === "take_profit") return "止盈";
+  return type || "-";
+}
+
+function atrTradeTone(type) {
+  if (type === "buy") return "green";
+  if (type === "sell") return "red";
+  if (type === "take_profit") return "orange";
+  return "neutral";
+}
+
+function escapeHtmlAttr(value) {
+  return escapeHtmlText(value).replace(/`/g, "&#96;");
 }
 
 function escapeHtmlText(value) {
@@ -1702,6 +2953,9 @@ function renderAll() {
   renderJobStatus();
   renderCnReview();
   renderResearchSelection();
+  renderResearchBrief();
+  renderStockReview();
+  renderScreenshotStockAnalysis();
 }
 
 function switchView(view) {
@@ -1720,9 +2974,19 @@ function switchView(view) {
     pipeline: "数据录入",
     framework: "监控框架"
   };
+  if (view === "researchBrief") titleMap.researchBrief = "主线内参";
+  if (view === "stockReview") titleMap.stockReview = "联合投研复盘";
+  if (view === "screenshotStocks") titleMap.screenshotStocks = "截图选股";
+  if (view === "stockPool") titleMap.stockPool = "股票池库";
+  if (view === "atrTool") titleMap.atrTool = "ATR止盈止损";
   els.pageTitle.textContent = view === "researchSelection" ? "研报驱动选股" : titleMap[view];
   if (view === "cnReview" && !cnReview) loadCnReview({ silent: true });
   if (view === "researchSelection") loadResearchSelection({ silent: true });
+  if (view === "researchBrief" && !researchBrief) loadResearchBrief({ silent: true });
+  if (view === "stockReview" && !stockReview) loadStockReview({ silent: true });
+  if (view === "screenshotStocks") renderScreenshotStockAnalysis();
+  if (view === "stockPool") loadStockPool({ silent: true });
+  if (view === "atrTool") renderAtrTool();
   if (view === "history") renderHistoryReports();
 }
 
@@ -1797,7 +3061,45 @@ els.cnReviewDate?.addEventListener("change", () => {
 els.uploadResearchReports?.addEventListener("click", uploadResearchReportFiles);
 els.importResearchReports?.addEventListener("click", importResearchReportDirectory);
 els.runResearchSelection?.addEventListener("click", runResearchSelectionAnalysis);
+els.runResearchAiSelection?.addEventListener("click", runResearchSelectionAiAnalysis);
 els.refreshResearchSelection?.addEventListener("click", () => loadResearchSelection());
+document.querySelector("#runDatayesHotReports")?.addEventListener("click", runDatayesHotReportsV2);
+document.querySelector("#refreshResearchBrief")?.addEventListener("click", () => loadResearchBrief());
+document.querySelector("#generateStockReview")?.addEventListener("click", () => loadStockReview());
+els.analyzeScreenshotStocks?.addEventListener("click", analyzeScreenshotStocks);
+els.screenshotStockSearch?.addEventListener("input", (event) => {
+  screenshotStockSearch = event.target.value || "";
+  screenshotStockPage = 1;
+  renderScreenshotStockAnalysis();
+});
+els.screenshotStockPageSize?.addEventListener("change", (event) => {
+  screenshotStockPageSize = Number(event.target.value || 20) || 20;
+  screenshotStockPage = 1;
+  renderScreenshotStockAnalysis();
+});
+els.screenshotStockPrev?.addEventListener("click", () => {
+  screenshotStockPage = Math.max(1, screenshotStockPage - 1);
+  renderScreenshotStockAnalysis();
+});
+els.screenshotStockNext?.addEventListener("click", () => {
+  screenshotStockPage += 1;
+  renderScreenshotStockAnalysis();
+});
+els.screenshotAgentAsk?.addEventListener("click", () => askScreenshotAgent());
+els.screenshotAgentSummary?.addEventListener("click", () => {
+  if (els.screenshotAgentQuestion) els.screenshotAgentQuestion.value = "请用TradingAgents-style研究委员会方式总结当前股票池：主线、强弱、风险和明日验证点。";
+  askScreenshotAgent(els.screenshotAgentQuestion?.value);
+});
+els.screenshotAgentLeaders?.addEventListener("click", () => {
+  if (els.screenshotAgentQuestion) els.screenshotAgentQuestion.value = "请基于当前股票池的题材和板块，调用Tushare数据，找各题材/板块里更像龙头的股票，并说明排序逻辑。";
+  askScreenshotAgent(els.screenshotAgentQuestion?.value);
+});
+els.stockPoolRefresh?.addEventListener("click", () => loadStockPool());
+els.stockPoolSearch?.addEventListener("input", () => loadStockPool({ silent: true }));
+els.stockPoolForm?.addEventListener("submit", (event) => {
+  saveStockPoolForm(event).catch((error) => alert(error.message));
+});
+els.atrForm?.addEventListener("submit", runAtrTool);
 
 els.refreshHistory?.addEventListener("click", renderHistoryReports);
 // Backtest UI is temporarily disabled.

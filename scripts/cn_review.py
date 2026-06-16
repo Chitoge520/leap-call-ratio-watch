@@ -277,6 +277,51 @@ def fetch_daily_basic(client, trade_date):
         return {}
 
 
+def fetch_recent_trade_dates(client, end_date, count):
+    start = (datetime.strptime(str(end_date), "%Y%m%d") - timedelta(days=30)).strftime("%Y%m%d")
+    rows = client.query(
+        "trade_cal",
+        {"exchange": "SSE", "start_date": start, "end_date": str(end_date), "is_open": "1"},
+        "cal_date,is_open",
+    )
+    dates = sorted([str(row.get("cal_date")) for row in rows if str(row.get("is_open")) in ("1", "1.0")])
+    return dates[-count:]
+
+
+def fetch_volume_breakout_rows(client, trade_date, liquid_rows, breakout_min):
+    if not client or not trade_date:
+        return []
+    try:
+        dates = fetch_recent_trade_dates(client, trade_date, 6)
+        if len(dates) < 6:
+            return []
+        daily_by_date = {date: fetch_daily_rows(client, date) for date in dates}
+    except RuntimeError as exc:
+        print(f"volume breakout batch skipped: {exc}")
+        return []
+
+    result = []
+    for row in liquid_rows:
+        code = row.get("code")
+        if not code:
+            continue
+        vols = [pick_number(daily_by_date.get(date, {}).get(code, {}), "vol") for date in dates]
+        if len(vols) < 6 or vols[-1] <= 0:
+            continue
+        avg5 = average(vols[:-1])
+        if avg5 <= 0:
+            continue
+        ratio = vols[-1] / avg5
+        if ratio < breakout_min:
+            continue
+        row["volumeRatio5"] = round(ratio, 2)
+        row["volumeBreakoutDate"] = dates[-1]
+        row["volumeBreakoutLatest"] = round(vols[-1], 2)
+        row["volumeBreakoutAvg5"] = round(avg5, 2)
+        result.append(row)
+    return sorted(result, key=lambda item: (item.get("volumeRatio5", 0), item.get("turnover", 0)), reverse=True)
+
+
 def fetch_indices(client, trade_date):
     result = []
     fetch_all = os.getenv("CN_REVIEW_FETCH_ALL_INDICES", "0") == "1"
@@ -499,22 +544,46 @@ def build_strategy_candidates(report, rows, client=None, trade_date=None):
     theme_heat = {item["theme"]: item.get("heatScore", 0) for item in themes}
     candidates = []
     liquid_rows = [row for row in rows if row["turnover"] >= 100_000_000 and row["lastPrice"] > 0]
-    for row in liquid_rows:
+    limit = int(os.getenv("CN_REVIEW_STRATEGY_LIMIT", "10"))
+    volume_pool = int(os.getenv("CN_REVIEW_VOLUME_POOL", str(max(limit * 25, 250))))
+    breakout_min = float(os.getenv("CN_REVIEW_VOLUME_BREAKOUT_MIN", "2.0"))
+    breakout_rows = fetch_volume_breakout_rows(client, trade_date, liquid_rows, breakout_min)
+    preselected_rows = sorted(
+        liquid_rows,
+        key=lambda row: (row.get("volumeRatio") or 0, row.get("turnover") or 0, row.get("changeRate") or 0),
+        reverse=True,
+    )[:volume_pool]
+    source_rows = breakout_rows or preselected_rows
+    for row in source_rows:
         factors = build_factor_scores(row, summary, theme_rank, theme_heat)
         candidates.append(strategy_row(row, factors, summary))
 
     candidates.sort(key=lambda item: (item["totalScore"], item["turnover"], item["changeRate"]), reverse=True)
-    limit = int(os.getenv("CN_REVIEW_STRATEGY_LIMIT", "10"))
-    tech_pool = int(os.getenv("CN_REVIEW_TECH_POOL", str(max(limit * 2, 20))))
+    tech_pool = int(os.getenv("CN_REVIEW_TECH_POOL", str(len(candidates) or max(limit * 25, 250))))
     candidates = candidates[:tech_pool]
     enrich_strategy_technicals(candidates, client, trade_date)
+    candidates = [
+        item for item in candidates
+        if item.get("technical", {}).get("volumeRatio5", item.get("technical", {}).get("volumeRatio", 0)) >= breakout_min
+    ]
     for item in candidates:
         factors = build_factor_scores(item, summary, theme_rank, theme_heat)
         refresh_strategy_scores(item, factors, summary)
-    candidates.sort(key=lambda item: (item["totalScore"], item.get("factorScores", {}).get("technical", 0), item["turnover"]), reverse=True)
+        item["buyPointType"] = "5日均量2倍放量"
+        item.setdefault("strategyDecision", {})["volumeBreakoutRule"] = f"当日成交量 / 前5日平均成交量 >= {breakout_min:.1f}x"
+    candidates.sort(
+        key=lambda item: (
+            item.get("technical", {}).get("volumeRatio5", 0),
+            item["totalScore"],
+            item.get("factorScores", {}).get("technical", 0),
+            item["turnover"],
+        ),
+        reverse=True,
+    )
     candidates = candidates[:limit]
     for index, item in enumerate(candidates):
         item["selected"] = index < min(limit, 10)
+    enrich_strategy_financial_reports(candidates, client, trade_date)
     return candidates
 
 
@@ -529,6 +598,44 @@ def enrich_strategy_technicals(candidates, client, trade_date):
             apply_technical_snapshot(row, technical)
         except RuntimeError as exc:
             row.setdefault("strategyDecision", {}).setdefault("riskFlags", []).append(f"历史K线读取失败：{exc}")
+
+
+def enrich_strategy_financial_reports(candidates, client, trade_date):
+    if not client or not trade_date:
+        return
+    for row in candidates:
+        try:
+            report = fetch_latest_financial_report(client, row["code"], trade_date)
+        except RuntimeError as exc:
+            row.setdefault("strategyDecision", {}).setdefault("riskFlags", []).append(f"财报期读取失败：{exc}")
+            continue
+        if report:
+            row["financialReport"] = report
+            row["financialReportDate"] = report.get("endDate", "")
+            row["financialAnnouncementDate"] = report.get("annDate", "")
+
+
+def fetch_latest_financial_report(client, code, trade_date):
+    start = (datetime.strptime(str(trade_date), "%Y%m%d") - timedelta(days=900)).strftime("%Y%m%d")
+    rows = client.query(
+        "fina_indicator",
+        {"ts_code": code, "start_date": start, "end_date": str(trade_date)},
+        "ts_code,ann_date,end_date,roe,grossprofit_margin,netprofit_margin,debt_to_assets",
+    )
+    valid = [row for row in rows if str(row.get("ann_date") or "") <= str(trade_date)]
+    if not valid:
+        valid = rows
+    if not valid:
+        return {}
+    latest = sorted(valid, key=lambda item: (str(item.get("ann_date") or ""), str(item.get("end_date") or "")), reverse=True)[0]
+    return {
+        "annDate": str(latest.get("ann_date") or ""),
+        "endDate": str(latest.get("end_date") or ""),
+        "roe": round(pick_number(latest, "roe"), 2),
+        "grossMargin": round(pick_number(latest, "grossprofit_margin"), 2),
+        "netMargin": round(pick_number(latest, "netprofit_margin"), 2),
+        "debtToAssets": round(pick_number(latest, "debt_to_assets"), 2),
+    }
 
 
 def fetch_price_history(client, code, trade_date):
@@ -553,8 +660,10 @@ def build_technical_snapshot(history, row):
     pivot = max(highs[-60:]) if highs else row.get("high") or latest_close
     distance_to_pivot = (latest_close - pivot) / pivot * 100 if pivot else 0
     avg20_vol = average(vols[-21:-1] if len(vols) > 21 else vols[-20:])
+    avg5_vol = average(vols[-6:-1] if len(vols) >= 6 else [])
     latest_vol = vols[-1] if vols else 0
-    volume_ratio = latest_vol / avg20_vol if avg20_vol else row.get("volumeRatio", 0)
+    volume_ratio5 = latest_vol / avg5_vol if avg5_vol else 0
+    volume_ratio20 = latest_vol / avg20_vol if avg20_vol else 0
     macd_hist = macd_histogram(closes)
     atr = atr14(history)
     rsi = rsi14(closes)
@@ -565,7 +674,13 @@ def build_technical_snapshot(history, row):
         "ma60": round(ma60, 2),
         "rsi14": round(rsi, 1),
         "macdHist": round(macd_hist, 3),
-        "volumeRatio": round(volume_ratio, 2),
+        "volumeRatio": round(volume_ratio5, 2),
+        "volumeRatio5": round(volume_ratio5, 2),
+        "volumeRatio20": round(volume_ratio20, 2),
+        "latestVolume": round(latest_vol, 2),
+        "avg5Volume": round(avg5_vol, 2),
+        "avg20Volume": round(avg20_vol, 2),
+        "rawVolumeRatio": row.get("volumeRatio") or 0,
         "atr14": round(atr, 2),
         "pivot": round(pivot, 2),
         "distanceToPivotPct": round(distance_to_pivot, 2),
@@ -908,7 +1023,12 @@ def strategy_row(row, factors, summary):
             "ma60": 0,
             "rsi14": 50,
             "macdHist": 0,
-            "volumeRatio": row.get("volumeRatio") or 0,
+            "volumeRatio": row.get("volumeRatio5") or row.get("volumeRatio") or 0,
+            "volumeRatio5": row.get("volumeRatio5") or 0,
+            "volumeRatio20": 0,
+            "latestVolume": row.get("volumeBreakoutLatest") or row.get("volume") or 0,
+            "avg5Volume": row.get("volumeBreakoutAvg5") or 0,
+            "rawVolumeRatio": row.get("volumeRatio") or 0,
             "atr14": round(max(high - low, price * 0.03), 2),
             "pivot": high,
             "distanceToPivotPct": round(distance_to_high, 2),
