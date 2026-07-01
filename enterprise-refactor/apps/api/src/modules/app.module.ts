@@ -12,6 +12,7 @@ import { AtrToolModule } from "./atr-tool/atr-tool.module.js";
 import { StockReviewModule } from "./stock-review/stock-review.module.js";
 import { ResearchBriefModule } from "./research-brief/research-brief.module.js";
 import { OptionsReportModule } from "./options-report/options-report.module.js";
+import { OpsModule } from "./ops/ops.module.js";
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { OptionsReportModule } from "./options-report/options-report.module.js";
     StockReviewModule,
     ResearchBriefModule,
     OptionsReportModule,
+    OpsModule,
     WorkspaceModule,
     LegacyBridgeModule
   ]

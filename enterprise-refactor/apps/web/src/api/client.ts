@@ -94,6 +94,11 @@ export async function getOptionsReport(market = "US"): Promise<OptionsReportDto>
   return unwrap<OptionsReportDto>(response);
 }
 
+export async function getOpsStatus(): Promise<OpsStatusDto> {
+  const response = await fetch(`${API_BASE}/api/ops/status`, { cache: "no-store" });
+  return unwrap<OpsStatusDto>(response);
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -313,6 +318,14 @@ export interface OptionsReportDto {
     strongSignals: number;
     totalOptionVolume: number;
   };
+}
+
+export interface OpsStatusDto {
+  service: Record<string, any>;
+  features: { total: number; native: number; bridge: number; planned: number; items: WorkspaceFeature[] };
+  database: Record<string, any>;
+  legacy: Record<string, any>;
+  config: Record<string, any>;
 }
 
 export interface InfoRadarMetricsDto {

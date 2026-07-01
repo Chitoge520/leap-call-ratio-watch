@@ -193,8 +193,8 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "ops",
     title: "系统运维",
     description: "任务状态、OpenD 健康、DeepSeek 余额、数据库状态和调度器。",
-    status: "legacy-bridge",
-    apiPrefix: "/api/job",
+    status: "native",
+    apiPrefix: "/api/ops",
     route: "/ops"
   }
 ];
