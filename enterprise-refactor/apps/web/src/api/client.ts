@@ -99,6 +99,12 @@ export async function getOpsStatus(): Promise<OpsStatusDto> {
   return unwrap<OpsStatusDto>(response);
 }
 
+export async function getTickerHistory(ticker: string): Promise<TickerHistoryDto> {
+  const params = new URLSearchParams({ ticker });
+  const response = await fetch(`${API_BASE}/api/history?${params.toString()}`, { cache: "no-store" });
+  return unwrap<TickerHistoryDto>(response);
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -326,6 +332,11 @@ export interface OpsStatusDto {
   database: Record<string, any>;
   legacy: Record<string, any>;
   config: Record<string, any>;
+}
+
+export interface TickerHistoryDto {
+  ticker: string;
+  history: Array<Record<string, any>>;
 }
 
 export interface InfoRadarMetricsDto {

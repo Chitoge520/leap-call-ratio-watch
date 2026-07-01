@@ -119,7 +119,8 @@ select {
 .brief-page,
 .options-page,
 .research-note-page,
-.ops-page {
+.ops-page,
+.history-page {
   display: grid;
   gap: 18px;
 }
@@ -922,6 +923,12 @@ select {
   gap: 18px;
 }
 
+.history-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  gap: 12px;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -975,7 +982,8 @@ select {
     .research-note-grid,
     .research-note-factors,
     .ops-metrics,
-    .ops-grid {
+    .ops-grid,
+    .history-toolbar {
     grid-template-columns: 1fr;
   }
 }

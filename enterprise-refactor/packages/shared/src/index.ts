@@ -185,7 +185,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "history",
     title: "历史/回测",
     description: "历史扫描报告、个股历史、Top5 期权信号回测。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/history",
     route: "/history"
   },

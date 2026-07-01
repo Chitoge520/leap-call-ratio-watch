@@ -13,6 +13,7 @@ import { StockReviewModule } from "./stock-review/stock-review.module.js";
 import { ResearchBriefModule } from "./research-brief/research-brief.module.js";
 import { OptionsReportModule } from "./options-report/options-report.module.js";
 import { OpsModule } from "./ops/ops.module.js";
+import { HistoryModule } from "./history/history.module.js";
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { OpsModule } from "./ops/ops.module.js";
     ResearchBriefModule,
     OptionsReportModule,
     OpsModule,
+    HistoryModule,
     WorkspaceModule,
     LegacyBridgeModule
   ]

@@ -13,6 +13,7 @@ const NATIVE_PREFIXES = [
   "/api/report",
   "/api/reports",
   "/api/ops",
+  "/api/history",
   "/api/workspace"
 ];
 
