@@ -30,6 +30,7 @@ import { OpsPage } from "../views/ops/OpsPage";
 import { HistoryPage } from "../views/history/HistoryPage";
 import { DatayesPage } from "../views/datayes/DatayesPage";
 import { ResearchSelectionPage } from "../views/research-selection/ResearchSelectionPage";
+import { ScreenshotStocksPage } from "../views/screenshot-stocks/ScreenshotStocksPage";
 
 const iconMap = {
   featuredPool: LayoutDashboard,
@@ -61,7 +62,8 @@ const nativePages = {
   ops: OpsPage,
   history: HistoryPage,
   datayes: DatayesPage,
-  researchSelection: ResearchSelectionPage
+  researchSelection: ResearchSelectionPage,
+  screenshotStocks: ScreenshotStocksPage
 };
 
 export function App() {

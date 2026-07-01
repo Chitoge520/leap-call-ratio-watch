@@ -16,6 +16,7 @@ import { OpsModule } from "./ops/ops.module.js";
 import { HistoryModule } from "./history/history.module.js";
 import { DatayesModule } from "./datayes/datayes.module.js";
 import { ResearchSelectionModule } from "./research-selection/research-selection.module.js";
+import { ScreenshotStocksModule } from "./screenshot-stocks/screenshot-stocks.module.js";
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { ResearchSelectionModule } from "./research-selection/research-selection
     HistoryModule,
     DatayesModule,
     ResearchSelectionModule,
+    ScreenshotStocksModule,
     WorkspaceModule,
     LegacyBridgeModule
   ]

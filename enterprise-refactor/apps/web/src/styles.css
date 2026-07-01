@@ -127,6 +127,23 @@ select {
   gap: 18px;
 }
 
+.screenshot-page {
+  display: grid;
+  gap: 18px;
+}
+
+.screenshot-input-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 280px;
+  gap: 16px;
+  align-items: start;
+}
+
+.screenshot-actions {
+  display: grid;
+  gap: 12px;
+}
+
 .module-page {
   display: grid;
   gap: 18px;
@@ -962,6 +979,13 @@ select {
   color: #0f172a;
   font-size: 20px;
   line-height: 1.25;
+}
+
+.agent-answer {
+  margin: 14px 0 0;
+  line-height: 1.8;
+  color: #334155;
+  white-space: pre-wrap;
 }
 
 @media (max-width: 1180px) {

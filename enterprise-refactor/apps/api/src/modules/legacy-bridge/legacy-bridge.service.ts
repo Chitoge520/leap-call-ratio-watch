@@ -19,6 +19,7 @@ const NATIVE_PREFIXES = [
   "/api/research-reports",
   "/api/research-selection",
   "/api/research-kline",
+  "/api/screenshot-stocks",
   "/api/workspace"
 ];
 

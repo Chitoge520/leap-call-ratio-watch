@@ -154,6 +154,28 @@ export async function runResearchSelection(requireAi = false): Promise<ResearchS
   return unwrap<ResearchSelectionDto>(response);
 }
 
+export async function analyzeScreenshotStocks(input: { ocrText?: string; files?: File[] }): Promise<ScreenshotAnalysisDto> {
+  const form = new FormData();
+  if (input.ocrText) form.append("ocrText", input.ocrText);
+  for (const file of input.files || []) form.append("files", file);
+  const response = await fetch(`${API_BASE}/api/screenshot-stocks/analyze`, { method: "POST", body: form });
+  return unwrap<ScreenshotAnalysisDto>(response);
+}
+
+export async function askScreenshotAgent(question: string, analysis: ScreenshotAnalysisDto | Record<string, unknown>): Promise<ScreenshotAgentDto> {
+  const response = await fetch(`${API_BASE}/api/screenshot-stocks/agent`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question, analysis })
+  });
+  return unwrap<ScreenshotAgentDto>(response);
+}
+
+export function screenshotStocksExportUrl(analysis: ScreenshotAnalysisDto) {
+  const payload = encodeURIComponent(JSON.stringify({ stocks: analysis.stocks || [], themes: analysis.themes || [], summary: analysis.summary || {} }));
+  return `${API_BASE}/api/screenshot-stocks/export-excel?payload=${payload}`;
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -422,6 +444,23 @@ export interface ResearchSelectionDto {
     topThemes?: Array<Record<string, any>>;
   };
   candidates: Array<Record<string, any>>;
+}
+
+export interface ScreenshotAnalysisDto {
+  stocks: Array<Record<string, any>>;
+  themes?: Array<Record<string, any>>;
+  summary?: Record<string, any>;
+  ocr?: { text?: string; engine?: string; error?: string };
+}
+
+export interface ScreenshotAgentDto {
+  agent?: string;
+  status?: string;
+  model?: string;
+  answer?: string;
+  summaryBullets?: string[];
+  leaderCandidates?: Array<Record<string, any>>;
+  caveats?: string[];
 }
 
 export interface InfoRadarMetricsDto {

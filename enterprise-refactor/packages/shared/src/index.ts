@@ -145,7 +145,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "screenshotStocks",
     title: "截图选股",
     description: "从截图 OCR 或文本中识别股票，结合 Tushare 数据做结构化分析与问答。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/screenshot-stocks",
     route: "/screenshot-stocks"
   },
