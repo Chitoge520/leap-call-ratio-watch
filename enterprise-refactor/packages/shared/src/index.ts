@@ -97,7 +97,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "optionsDashboard",
     title: "期权异常榜",
     description: "美股/港股期权异动、LEAP Call Ratio、盘后自动扫描与 AI 解读。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/report",
     route: "/options-dashboard"
   },

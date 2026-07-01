@@ -24,6 +24,7 @@ import { StockPoolPage } from "../views/stock-pool/StockPoolPage";
 import { AtrToolPage } from "../views/atr-tool/AtrToolPage";
 import { StockReviewPage } from "../views/stock-review/StockReviewPage";
 import { ResearchBriefPage } from "../views/research-brief/ResearchBriefPage";
+import { OptionsDashboardPage } from "../views/options-dashboard/OptionsDashboardPage";
 
 const iconMap = {
   featuredPool: LayoutDashboard,
@@ -49,7 +50,8 @@ const nativePages = {
   stockPool: StockPoolPage,
   atrTool: AtrToolPage,
   stockReview: StockReviewPage,
-  researchBrief: ResearchBriefPage
+  researchBrief: ResearchBriefPage,
+  optionsDashboard: OptionsDashboardPage
 };
 
 export function App() {

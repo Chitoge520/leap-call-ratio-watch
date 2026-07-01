@@ -88,6 +88,12 @@ export async function getResearchBriefLatest(): Promise<ResearchBriefDto> {
   return unwrap<ResearchBriefDto>(response);
 }
 
+export async function getOptionsReport(market = "US"): Promise<OptionsReportDto> {
+  const params = new URLSearchParams({ market });
+  const response = await fetch(`${API_BASE}/api/report?${params.toString()}`, { cache: "no-store" });
+  return unwrap<OptionsReportDto>(response);
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -291,6 +297,22 @@ export interface ResearchBriefRecordDto {
   themeCount: number;
   stockCount: number;
   timeWindow: string;
+}
+
+export interface OptionsReportDto {
+  generatedAt?: string;
+  source?: string;
+  config?: Record<string, any>;
+  summary?: Record<string, any>;
+  records: Array<Record<string, any>>;
+  topOptionAlerts?: Array<Record<string, any>>;
+  metrics?: {
+    total: number;
+    avgLeapRatio: number;
+    avgCpRatio: number;
+    strongSignals: number;
+    totalOptionVolume: number;
+  };
 }
 
 export interface InfoRadarMetricsDto {

@@ -116,7 +116,8 @@ select {
 .stock-pool-page,
 .atr-page,
 .stock-review-page,
-.brief-page {
+.brief-page,
+.options-page {
   display: grid;
   gap: 18px;
 }
@@ -802,6 +803,32 @@ select {
   margin-bottom: 12px;
 }
 
+.options-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.options-metrics article {
+  padding: 16px;
+  border: 1px solid #e3ddd2;
+  border-radius: 8px;
+  background: #fffefb;
+}
+
+.options-metrics strong,
+.options-metrics span {
+  display: block;
+}
+
+.options-metrics strong {
+  font-size: 24px;
+}
+
+.options-metrics span {
+  color: #66706a;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -850,7 +877,8 @@ select {
     .stock-review-grid,
     .brief-metrics,
     .brief-grid,
-    .brief-candidate-grid {
+    .brief-candidate-grid,
+    .options-metrics {
     grid-template-columns: 1fr;
   }
 }
