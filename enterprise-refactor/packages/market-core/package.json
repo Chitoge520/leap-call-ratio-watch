@@ -1,0 +1,19 @@
+{
+  "name": "@leap-watch/market-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@leap-watch/shared": "file:../shared"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

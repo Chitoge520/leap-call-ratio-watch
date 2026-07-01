@@ -62,8 +62,21 @@ INDEX_CODES = [
 ]
 
 
+def emit_progress(progress, stage, message=None):
+    if os.getenv("CN_REVIEW_PROGRESS") != "1":
+        return
+    payload = {
+        "progress": progress,
+        "stage": stage,
+        "message": message or stage,
+        "ts": datetime.now(timezone.utc).isoformat(),
+    }
+    print("__CN_REVIEW_PROGRESS__" + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
 def main():
     load_dotenv(ROOT / ".env")
+    emit_progress(2, "初始化脚本", "正在读取配置和初始化目录")
     DATA_DIR.mkdir(exist_ok=True)
     REPORTS_DIR.mkdir(exist_ok=True)
     CACHE_DIR.mkdir(exist_ok=True)
@@ -74,33 +87,43 @@ def main():
 
     client = TushareClient(token)
     max_stocks = int(os.getenv("CN_REVIEW_MAX_STOCKS", "5000"))
+    emit_progress(8, "确定交易日", "正在调用 Tushare trade_cal 判断最近交易日")
     trade_date = os.getenv("CN_REVIEW_TRADE_DATE") or latest_trade_date(client)
 
+    emit_progress(18, "拉取日行情", f"正在调用 Tushare daily，交易日 {trade_date}")
     daily_rows = fetch_daily_rows(client, trade_date)
+    emit_progress(34, "拉取股票基础信息", "正在调用 Tushare stock_basic 或读取本地缓存")
     basics = fetch_stock_basic(client, max_stocks)
     if not basics:
         basics = build_basic_rows_from_daily(daily_rows, max_stocks)
+    emit_progress(48, "拉取估值数据", "正在调用 Tushare daily_basic")
     daily_basic = fetch_daily_basic(client, trade_date)
+    emit_progress(58, "合并个股数据", "正在合并行情、基础信息和估值字段")
     rows = merge_stock_rows(basics, daily_rows, daily_basic)
     rows = [row for row in rows if row["lastPrice"] > 0 or row["turnover"] > 0 or row["volume"] > 0]
 
+    emit_progress(66, "拉取指数数据", "正在调用 Tushare index_daily")
     indices = fetch_indices(client, trade_date)
     generated_at = datetime.now(timezone.utc).isoformat()
+    emit_progress(72, "构建市场复盘", "正在计算市场宽度、主题热度和指数结构")
     report = build_review(generated_at, trade_date, rows, indices, max_stocks)
     if os.getenv("CN_REVIEW_SKIP_STRATEGY", "0") == "1":
         report["strategyCandidates"] = []
     else:
+        emit_progress(80, "生成策略候选", "正在计算个股因子、技术状态和候选榜")
         report["strategyCandidates"] = build_strategy_candidates(report, rows, client, trade_date)
     report["summary"]["strategyTechnicalCoverage"] = len(
         [row for row in report["strategyCandidates"] if row.get("technical", {}).get("historyRows", 0) >= 20]
     )
 
     date_stamp = trade_date_to_iso(trade_date)
+    emit_progress(88, "生成报告文件", "正在生成 JSON、Markdown 和 HTML 文件")
     markdown = build_markdown(report)
     html = build_html(markdown)
     (DATA_DIR / "latest-cn-review.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (REPORTS_DIR / f"{date_stamp}-cn-market-review.md").write_text(markdown, encoding="utf-8")
     (REPORTS_DIR / f"{date_stamp}-cn-market-review.html").write_text(html, encoding="utf-8")
+    emit_progress(90, "Tushare 脚本完成", f"已生成 {len(rows)} 只股票的复盘数据")
     print(f"A-share review generated with Tushare: {len(rows)} stocks, trade_date={trade_date}.")
 
 

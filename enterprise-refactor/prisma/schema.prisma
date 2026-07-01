@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model MarketReviewRun {
+  id            String   @id @default(cuid())
+  tradeDate     String
+  source        String
+  generatedAt   DateTime
+  rawJson       Json
+  createdAt     DateTime @default(now())
+
+  featuredPools FeaturedPoolRun[]
+
+  @@index([tradeDate])
+}
+
+model FeaturedPoolRun {
+  id              String   @id @default(cuid())
+  tradeDate        String
+  marketReviewId   String?
+  headline         String
+  aiStatus         String
+  aiModel          String?
+  ruleVersion      String
+  payloadJson      Json
+  createdAt        DateTime @default(now())
+
+  marketReview MarketReviewRun? @relation(fields: [marketReviewId], references: [id])
+  items        FeaturedPoolItem[]
+
+  @@index([tradeDate])
+  @@index([createdAt])
+}
+
+model FeaturedPoolItem {
+  id             String   @id @default(cuid())
+  runId          String
+  tsCode         String
+  name           String
+  theme          String
+  industry       String?
+  score          Float
+  changePct      Float?
+  turnover       Decimal?
+  rankLogic      String
+  risk           String
+  nextValidation String
+  rawJson        Json
+
+  run FeaturedPoolRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([tsCode])
+  @@index([theme])
+}
+
+model AiAnalysisResult {
+  id          String   @id @default(cuid())
+  targetType  String
+  targetId    String
+  model       String
+  promptHash  String
+  resultJson  Json
+  createdAt   DateTime @default(now())
+
+  @@index([targetType, targetId])
+}
+
+model JobRun {
+  id          String   @id @default(cuid())
+  jobName     String
+  status      String
+  startedAt   DateTime @default(now())
+  finishedAt  DateTime?
+  error       String?
+  metadata    Json?
+
+  @@index([jobName, startedAt])
+}
+
+model OptionScanRun {
+  id          String   @id @default(cuid())
+  market      String
+  scanDate    String
+  source      String
+  payloadJson Json
+  createdAt   DateTime @default(now())
+
+  @@index([market, scanDate])
+}
+
+model ResearchReport {
+  id           String   @id @default(cuid())
+  fileName     String
+  title        String
+  broker       String?
+  reportDate   String?
+  textHash     String   @unique
+  storagePath  String?
+  rawText      String?
+  metadataJson Json?
+  createdAt    DateTime @default(now())
+
+  @@index([reportDate])
+  @@index([broker])
+}
+
+model ResearchSelectionRun {
+  id          String   @id @default(cuid())
+  runDate     String
+  mode        String
+  payloadJson Json
+  createdAt   DateTime @default(now())
+
+  @@index([runDate])
+}
+
+model ResearchBriefRun {
+  id          String   @id @default(cuid())
+  briefDate   String
+  model       String?
+  status      String
+  payloadJson Json
+  createdAt   DateTime @default(now())
+
+  @@index([briefDate])
+}
+
+model ScreenshotStockAnalysisRun {
+  id          String   @id @default(cuid())
+  source      String
+  payloadJson Json
+  createdAt   DateTime @default(now())
+}
+
+model StockPoolItem {
+  tsCode         String   @id
+  name           String
+  theme          String?
+  sector         String?
+  tags           String?
+  note           String?
+  source         String?
+  rawJson        Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  lastAnalyzedAt DateTime?
+
+  @@index([name])
+  @@index([theme])
+}
+
+model InfoSource {
+  id            String   @id @default(cuid())
+  sourceKey     String   @unique
+  name          String
+  tier          String
+  category      String
+  region        String?
+  language      String?
+  feedUrl       String?
+  homepageUrl   String?
+  enabled       Boolean  @default(true)
+  lastSuccessAt DateTime?
+  lastError     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  items InfoItem[]
+}
+
+model InfoItem {
+  id                 String   @id @default(cuid())
+  itemHash           String   @unique
+  sourceId           String
+  title              String
+  titleZh            String?
+  url                String
+  summary            String?
+  summaryZh          String?
+  publishedAt        DateTime?
+  collectedAt        DateTime @default(now())
+  language           String?
+  themesJson         Json?
+  entitiesJson       Json?
+  reliabilityScore   Float?
+  relevanceScore     Float?
+  impactScore        Float?
+  totalScore         Float?
+  verificationStatus String?
+  rawJson            Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  source InfoSource @relation(fields: [sourceId], references: [id])
+
+  @@index([publishedAt])
+  @@index([totalScore])
+}
+
+model AtrPlanRun {
+  id          String   @id @default(cuid())
+  tsCode      String
+  timeframe   String
+  payloadJson Json
+  createdAt   DateTime @default(now())
+
+  @@index([tsCode])
+  @@index([createdAt])
+}

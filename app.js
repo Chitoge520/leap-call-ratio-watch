@@ -138,13 +138,6 @@ let infoRadarPage = 1;
 let infoRadarTotal = 0;
 let selectedInfoRadarId = null;
 
-ensureResearchSelectionUiClean();
-ensureResearchBriefUi();
-ensureInfoRadarUi();
-ensureScreenshotStockUi();
-ensureStockPoolUi();
-ensureAtrToolUi();
-
 const els = {
   pageTitle: document.querySelector("#pageTitle"),
   sampleCount: document.querySelector("#sampleCount"),
@@ -753,6 +746,181 @@ function ensureAtrToolUi() {
       </section>
     `);
   }
+}
+
+const featuredPoolData = {
+  date: "2026年7月1日（周三）",
+  stats: [
+    ["4112.45", "上证指数", "red"],
+    ["16119.77", "深证成指", "green"],
+    ["4260.73", "创业板指", "green"],
+    ["2153.04", "科创50", "green"],
+    ["+1.10%", "平均涨幅", "red"],
+    ["3.66万亿", "两市成交额", "ink"],
+    ["73只", "涨停家数", "red"]
+  ],
+  tracks: [
+    { title: "主线1：机器人&人形机器人", tone: "blue", text: "减速器、丝杠、传感器、控制系统继续扩散，资金偏好有业绩兑现或稀缺卡位的细分环节。" },
+    { title: "主线2：先进封装/半导体材料", tone: "green", text: "光刻胶、电子气体、封装基板、MLCC 等方向共振，偏向国产替代和 AI 算力链补短板。" },
+    { title: "主线3：芯片/半导体设备", tone: "purple", text: "设备、零部件、EDA 与材料联动，强度来自政策预期、订单验证和板块容量。" }
+  ],
+  groups: [
+    {
+      title: "电子气体/晶圆/湿电子化学品",
+      items: [
+        { code: "688548", name: "广钢气体", price: "55.00", change: "+5.56%", tags: ["电子气体", "先进封装", "国产替代"], note: "大宗气体与特气平台，受益半导体扩产和国产供应链导入。" },
+        { code: "603078", name: "江化微", price: "52.66", change: "+4.41%", tags: ["湿电子化学品", "光刻胶配套"], note: "湿电子化学品核心供应商，订单弹性与国产替代逻辑清晰。" },
+        { code: "601678", name: "滨化股份", price: "7.08", change: "+4.67%", tags: ["环氧丙烷", "电子材料"], note: "化工基础材料与电子材料预期叠加，适合跟踪放量持续性。" },
+        { code: "605020", name: "永和股份", price: "43.28", change: "+4.81%", tags: ["氟化工", "制冷剂", "含氟材料"], note: "氟化工景气和电子级材料延伸带来估值修复。" },
+        { code: "300596", name: "利安隆", price: "54.30", change: "+3.18%", tags: ["高分子材料", "光稳定剂"], note: "材料平台型公司，关注新材料订单和利润率拐点。" }
+      ]
+    },
+    {
+      title: "半导体设备/材料",
+      items: [
+        { code: "300480", name: "光力科技", price: "44.49", change: "+5.17%", tags: ["切割设备", "半导体设备"], note: "设备国产化与先进封装切割需求共振，趋势弹性较高。" },
+        { code: "603061", name: "金海通", price: "52.10", change: "+4.11%", tags: ["测试分选机", "封测设备"], note: "封测设备细分卡位，受益国产替代和先进封装扩产。" },
+        { code: "603678", name: "火炬电子", price: "87.50", change: "+5.46%", tags: ["MLCC", "军工电子"], note: "MLCC 与高可靠电子元件，兼具军工和半导体景气线索。" },
+        { code: "301095", name: "广立微", price: "123.21", change: "+4.48%", tags: ["EDA", "良率提升"], note: "EDA 与良率管理稀缺标的，产业链卡位辨识度高。" }
+      ]
+    },
+    {
+      title: "面板/消费电子/显示",
+      items: [
+        { code: "600707", name: "联瑞新材", price: "17.66", change: "+4.66%", tags: ["硅微粉", "封装材料"], note: "先进封装填料方向，关注 AI 封装材料需求验证。" },
+        { code: "300323", name: "中航电测", price: "22.14", change: "+8.56%", tags: ["传感器", "军工电子"], note: "传感器与军工资产预期，适合作为高弹性观察位。" }
+      ]
+    },
+    {
+      title: "面板/阻力方向",
+      items: [
+        { code: "601178", name: "时代电气", price: "103.43", change: "+10.00%", tags: ["功率半导体", "轨交"], note: "IGBT 与轨交装备双主线，强度来自业绩和行业景气共振。" },
+        { code: "603950", name: "长源东谷", price: "87.01", change: "+4.14%", tags: ["汽车零部件", "新能源车"], note: "新能源车链条修复，适合观察成交额能否继续放大。" },
+        { code: "002025", name: "航天电器", price: "88.20", change: "+5.25%", tags: ["军工连接器", "电子元件"], note: "军工电子核心资产，强势时通常具备板块锚定作用。" },
+        { code: "603010", name: "万盛股份", price: "18.94", change: "+4.87%", tags: ["阻燃剂", "功能材料"], note: "化工材料修复线，关注价格周期与下游需求。" },
+        { code: "301099", name: "雅创电子", price: "108.00", change: "+4.71%", tags: ["汽车电子", "分销"], note: "汽车电子景气与国产芯片分销逻辑，弹性偏交易型。" },
+        { code: "300643", name: "万通智控", price: "118.58", change: "+4.21%", tags: ["传感器", "汽车电子"], note: "智能胎压和传感器方向，观察机器人传感器映射。" },
+        { code: "300821", name: "东岳硅材", price: "81.41", change: "+7.09%", tags: ["有机硅", "材料"], note: "有机硅涨价预期驱动，适合跟踪商品价格和库存。" }
+      ]
+    }
+  ],
+  logic: [
+    ["机器人执行器/传感器", "减速器、丝杠、传感器和控制系统形成强扩散，资金从整机向核心零部件切换，重点看订单和量产节奏。"],
+    ["MLCC/高端被动元件", "AI 服务器、汽车电子和军工电子同时拉动高可靠元件，火炬电子等标的具备板块辨识度。"],
+    ["半导体设备材料", "电子气体、湿电子化学品、EDA、封测设备构成国产替代链条，重点验证客户导入和毛利率。"],
+    ["面板/消费电子/显示", "OLED、MiniLED、MicroLED 和消费电子复苏线索出现，强弱取决于终端需求和价格修复。"]
+  ]
+};
+
+function ensureFeaturedPoolUi() {
+  if (!document.querySelector('[data-view="featuredPool"]')) {
+    const cnButton = document.querySelector('[data-view="cnReview"]');
+    cnButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="featuredPool">精选池</button>`);
+  }
+  if (!document.querySelector("#featuredPoolView")) {
+    const framework = document.querySelector("#frameworkView");
+    framework?.insertAdjacentHTML("beforebegin", `
+      <section id="featuredPoolView" class="view">
+        <div class="featured-shell">
+          <section class="featured-hero">
+            <div>
+              <p class="eyebrow">精选筛选池</p>
+              <h3>精选筛选池</h3>
+              <p>市场指数 · 7月1日（周三） · A股 · 产业链精选观察</p>
+            </div>
+            <div class="featured-controls">
+              <input id="featuredSearch" type="search" placeholder="搜索股票/代码/题材" />
+              <select id="featuredGroup">
+                <option value="">全部板块</option>
+                ${featuredPoolData.groups.map((group) => `<option value="${escapeHtmlAttr(group.title)}">${escapeHtmlText(group.title)}</option>`).join("")}
+              </select>
+            </div>
+          </section>
+          <section class="featured-section">
+            <h3>1. 今日行情复盘与入选逻辑 - ${featuredPoolData.date}</h3>
+            <div class="featured-stat-grid">
+              ${featuredPoolData.stats.map(([value, label, tone]) => `<article class="${tone}"><strong>${value}</strong><span>${label}</span></article>`).join("")}
+            </div>
+            <div class="featured-note blue"><strong>大盘概况：</strong>指数延续放量上攻，成交额维持高位，科技成长与半导体材料链条承接资金，涨停数量显示情绪活跃。</div>
+            <div class="featured-note red"><strong>核心筛选思路：</strong>优先选择“主题强、成交放量、产业链位置清晰、短线有验证点”的公司，避开纯情绪和缺乏流动性的标的。</div>
+            <div class="featured-note green"><strong>明日跟踪：</strong>观察半导体材料、机器人执行器、MLCC、面板显示能否继续共振，若分歧后仍能回流，关注龙头与补涨切换。</div>
+            <div class="featured-track-grid">
+              ${featuredPoolData.tracks.map((track) => `<article class="${track.tone}"><strong>${escapeHtmlText(track.title)}</strong><p>${escapeHtmlText(track.text)}</p></article>`).join("")}
+            </div>
+            <div class="featured-blackboard">
+              <strong>确认逻辑后的操作框架</strong>
+              <p>只跟踪成交额有效放大、板块内有联动、次日不破关键均线的个股；若高开低走且板块掉队，降低优先级。</p>
+            </div>
+          </section>
+          <section class="featured-section">
+            <h3>2. 板块分类梳理（18只标的）</h3>
+            <div id="featuredCards"></div>
+          </section>
+          <section class="featured-section">
+            <h3>3. 概念 - 逻辑深度挖掘</h3>
+            <div class="featured-insight">7月最大变化是资金从宽泛主题转向“有产业链环节、有订单线索、有价格验证”的细分方向。半导体材料、机器人零部件、MLCC 和显示材料，是本页关注池的四条主线。</div>
+            <div class="featured-logic-list">
+              ${featuredPoolData.logic.map(([title, text], index) => `<article><b>0${index + 1} ${escapeHtmlText(title)}</b><p>${escapeHtmlText(text)}</p></article>`).join("")}
+            </div>
+          </section>
+          <section class="featured-section">
+            <h3>4. 精选池深度点评（5强 + A股）</h3>
+            <div id="featuredDeepList" class="featured-deep-list"></div>
+          </section>
+        </div>
+      </section>
+    `);
+  }
+  document.querySelector("#featuredSearch")?.addEventListener("input", renderFeaturedPool);
+  document.querySelector("#featuredGroup")?.addEventListener("change", renderFeaturedPool);
+  renderFeaturedPool();
+}
+
+function renderFeaturedPool() {
+  const cardTarget = document.querySelector("#featuredCards");
+  const deepTarget = document.querySelector("#featuredDeepList");
+  if (!cardTarget || !deepTarget) return;
+  const query = String(document.querySelector("#featuredSearch")?.value || "").trim().toLowerCase();
+  const selectedGroup = document.querySelector("#featuredGroup")?.value || "";
+  const groups = featuredPoolData.groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        const text = `${group.title} ${item.code} ${item.name} ${item.tags.join(" ")} ${item.note}`.toLowerCase();
+        return (!selectedGroup || group.title === selectedGroup) && (!query || text.includes(query));
+      })
+    }))
+    .filter((group) => group.items.length);
+  cardTarget.innerHTML = groups.length
+    ? groups.map((group) => `
+      <section class="featured-group">
+        <h4>${escapeHtmlText(group.title)}</h4>
+        <div class="featured-card-grid">
+          ${group.items.map((item) => renderFeaturedStockCard(item, group.title)).join("")}
+        </div>
+      </section>
+    `).join("")
+    : `<p class="muted">没有匹配的股票。</p>`;
+  const deepItems = groups.flatMap((group) => group.items.map((item) => ({ ...item, group: group.title }))).slice(0, 8);
+  deepTarget.innerHTML = deepItems.map((item) => `
+    <article>
+      <header><strong>${escapeHtmlText(item.name)}（${escapeHtmlText(item.code)}）</strong><span>${escapeHtmlText(item.price)} · ${escapeHtmlText(item.change)}</span></header>
+      <p><b>核心逻辑：</b>${escapeHtmlText(item.note)}</p>
+      <p><b>板块位置：</b>${escapeHtmlText(item.group)} · ${item.tags.map((tag) => `<em>${escapeHtmlText(tag)}</em>`).join("")}</p>
+      <p><b>次日验证：</b>放量不破当日实体中位，且同板块至少有2只股票继续走强，才视为有效跟踪。</p>
+    </article>
+  `).join("");
+}
+
+function renderFeaturedStockCard(item, groupTitle) {
+  return `
+    <article class="featured-stock-card">
+      <div><strong>${escapeHtmlText(item.name)} ${escapeHtmlText(item.code)}</strong><span>${escapeHtmlText(item.price)} ${escapeHtmlText(item.change)}</span></div>
+      <p>${escapeHtmlText(item.note)}</p>
+      <small>${escapeHtmlText(groupTitle)}</small>
+      <footer>${item.tags.map((tag) => `<em>${escapeHtmlText(tag)}</em>`).join("")}</footer>
+    </article>
+  `;
 }
 
 function ensureInfoRadarUi() {
@@ -3657,13 +3825,14 @@ function renderAll() {
   renderResearchBriefV2();
   renderStockReview();
   renderScreenshotStockAnalysis();
+  renderFeaturedPool();
 }
 
 function switchView(view) {
   if (view === "backtest") view = "dashboard";
   activeView = view;
   document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
-  document.querySelector(`#${view}View`).classList.add("active");
+  document.querySelector(`#${view}View`)?.classList.add("active");
   document.querySelectorAll(".nav-button").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === view);
   });
@@ -3681,6 +3850,7 @@ function switchView(view) {
   if (view === "screenshotStocks") titleMap.screenshotStocks = "截图选股";
   if (view === "stockPool") titleMap.stockPool = "股票池库";
   if (view === "atrTool") titleMap.atrTool = "ATR止盈止损";
+  if (view === "featuredPool") titleMap.featuredPool = "精选筛选池";
   els.pageTitle.textContent = view === "researchSelection" ? "研报驱动选股" : titleMap[view];
   if (view === "cnReview" && !cnReview) loadCnReview({ silent: true });
   if (view === "researchSelection") loadResearchSelection({ silent: true });
@@ -3690,6 +3860,7 @@ function switchView(view) {
   if (view === "screenshotStocks") renderScreenshotStockAnalysis();
   if (view === "stockPool") loadStockPool({ silent: true });
   if (view === "atrTool") renderAtrTool();
+  if (view === "featuredPool") renderFeaturedPool();
   if (view === "history") renderHistoryReports();
 }
 
@@ -3721,6 +3892,14 @@ function readForm(form) {
     risk: String(data.get("risk") || "").trim()
   });
 }
+
+ensureResearchSelectionUiClean();
+ensureResearchBriefUi();
+ensureInfoRadarUi();
+ensureScreenshotStockUi();
+ensureStockPoolUi();
+ensureAtrToolUi();
+ensureFeaturedPoolUi();
 
 document.querySelectorAll(".nav-button").forEach((button) => {
   button.addEventListener("click", () => switchView(button.dataset.view));

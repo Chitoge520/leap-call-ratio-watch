@@ -1,0 +1,236 @@
+import type { ApiEnvelope, FeaturedPool, RunFeaturedPoolRequest, WorkspaceFeature } from "@leap-watch/shared";
+
+const API_BASE = import.meta.env.VITE_API_BASE || "";
+
+export async function getLatestFeaturedPool(): Promise<FeaturedPool> {
+  const response = await fetch(`${API_BASE}/api/featured-pool/latest`, { cache: "no-store" });
+  return unwrap<FeaturedPool>(response);
+}
+
+export async function runFeaturedPool(input: RunFeaturedPoolRequest): Promise<FeaturedPool> {
+  const response = await fetch(`${API_BASE}/api/featured-pool/run`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<FeaturedPool>(response);
+}
+
+export async function startFeaturedPoolJob(input: RunFeaturedPoolRequest): Promise<{ jobId: string }> {
+  const response = await fetch(`${API_BASE}/api/featured-pool/run-job`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<{ jobId: string }>(response);
+}
+
+export async function getWorkspaceFeatures(): Promise<WorkspaceFeature[]> {
+  const response = await fetch(`${API_BASE}/api/workspace/features`, { cache: "no-store" });
+  return unwrap<WorkspaceFeature[]>(response);
+}
+
+export async function getLatestMarketReview(): Promise<MarketReviewDto> {
+  const response = await fetch(`${API_BASE}/api/market-review/latest`, { cache: "no-store" });
+  return unwrap<MarketReviewDto>(response);
+}
+
+export async function runMarketReview(input: { date?: string }): Promise<MarketReviewDto> {
+  const response = await fetch(`${API_BASE}/api/market-review/run`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<MarketReviewDto>(response);
+}
+
+export async function startMarketReviewJob(input: { date?: string }): Promise<{ jobId: string }> {
+  const response = await fetch(`${API_BASE}/api/market-review/run-job`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<{ jobId: string }>(response);
+}
+
+export async function getJob<T = unknown>(jobId: string): Promise<JobDto<T>> {
+  const response = await fetch(`${API_BASE}/api/jobs/${jobId}`, { cache: "no-store" });
+  return unwrap<JobDto<T>>(response);
+}
+
+export async function getInfoRadarMetrics(): Promise<InfoRadarMetricsDto> {
+  const response = await fetch(`${API_BASE}/api/info-radar/metrics`, { cache: "no-store" });
+  return unwrap<InfoRadarMetricsDto>(response);
+}
+
+export async function listInfoRadarItems(query: Record<string, string | number | undefined>): Promise<InfoRadarListDto> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const response = await fetch(`${API_BASE}/api/info-radar/items?${params.toString()}`, { cache: "no-store" });
+  return unwrap<InfoRadarListDto>(response);
+}
+
+export async function getInfoRadarItem(id: string | number): Promise<InfoRadarItemDto> {
+  const response = await fetch(`${API_BASE}/api/info-radar/items/${id}`, { cache: "no-store" });
+  return unwrap<InfoRadarItemDto>(response);
+}
+
+export async function collectInfoRadar(limit = 12): Promise<unknown> {
+  const response = await fetch(`${API_BASE}/api/info-radar/collect`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ limit })
+  });
+  return unwrap<unknown>(response);
+}
+
+export async function translateInfoRadar(limit = 40): Promise<unknown> {
+  const response = await fetch(`${API_BASE}/api/info-radar/translate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ limit })
+  });
+  return unwrap<unknown>(response);
+}
+
+export async function listStockPool(query: { q?: string; limit?: number }): Promise<StockPoolListDto> {
+  const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
+  if (query.limit) params.set("limit", String(query.limit));
+  const response = await fetch(`${API_BASE}/api/screenshot-stock-pool?${params.toString()}`, { cache: "no-store" });
+  return unwrap<StockPoolListDto>(response);
+}
+
+export async function saveStockPoolStock(input: Partial<StockPoolItemDto> & { tsCode: string }): Promise<{ stock: StockPoolItemDto }> {
+  const response = await fetch(`${API_BASE}/api/screenshot-stock-pool`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<{ stock: StockPoolItemDto }>(response);
+}
+
+export async function deleteStockPoolStock(tsCode: string): Promise<{ ok: boolean; tsCode: string }> {
+  const response = await fetch(`${API_BASE}/api/screenshot-stock-pool/${encodeURIComponent(tsCode)}`, { method: "DELETE" });
+  return unwrap<{ ok: boolean; tsCode: string }>(response);
+}
+
+export function stockPoolExportUrl(q: string) {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set("q", q.trim());
+  params.set("limit", "5000");
+  return `${API_BASE}/api/screenshot-stock-pool/export-excel?${params.toString()}`;
+}
+
+async function unwrap<T>(response: Response): Promise<T> {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.message || payload?.error || `请求失败：${response.status}`);
+  }
+  return (payload as ApiEnvelope<T>).data ?? payload;
+}
+
+export interface MarketReviewDto {
+  generatedAt?: string;
+  source?: string;
+  metrics: {
+    tradeDate: string;
+    marketState: string;
+    emotionScore: number;
+    stockCoverage: number;
+    upRatio: number;
+    limitUp: number;
+    limitDown: number;
+    totalTurnover: number;
+    medianChangeRate: number;
+    topTheme: string;
+  };
+  summary: Record<string, unknown>;
+  indices: Array<Record<string, any>>;
+  themes: Array<Record<string, any>>;
+  strategyCandidates: Array<Record<string, any>>;
+  reviewMode: Array<Record<string, any>>;
+  playbook: Record<string, any>;
+  dataGaps: string[];
+}
+
+export interface JobDto<T = unknown> {
+  id: string;
+  type: string;
+  status: "queued" | "running" | "success" | "failed";
+  progress: number;
+  stage: string;
+  logs: string[];
+  result?: T;
+  error?: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+}
+
+export interface InfoRadarMetricsDto {
+  total?: number;
+  today?: number;
+  highSignal?: number;
+  translated?: number;
+  pendingTranslation?: number;
+  averageScore?: number;
+  totalSources?: number;
+  healthySources?: number;
+  primarySources?: number;
+  latestRun?: Record<string, any> | null;
+}
+
+export interface InfoRadarItemDto {
+  id: number | string;
+  title: string;
+  titleZh?: string;
+  url: string;
+  summary?: string;
+  summaryZh?: string;
+  sourceName?: string;
+  sourceKey?: string;
+  tier?: string;
+  category?: string;
+  region?: string;
+  publishedAt?: string;
+  collectedAt?: string;
+  totalScore?: number;
+  reliabilityScore?: number;
+  relevanceScore?: number;
+  impactScore?: number;
+  translationStatus?: string;
+  themes?: string[];
+}
+
+export interface InfoRadarListDto {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: InfoRadarItemDto[];
+}
+
+export interface StockPoolItemDto {
+  tsCode: string;
+  name: string;
+  theme: string;
+  sector: string;
+  tags: string;
+  note: string;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+  lastAnalyzedAt: string;
+}
+
+export interface StockPoolListDto {
+  stocks: StockPoolItemDto[];
+  summary: {
+    total: number;
+    themeCount: number;
+    topThemes: Array<{ theme: string; count: number }>;
+    sources: Record<string, number>;
+  };
+}
