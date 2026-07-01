@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
 import mysql from "mysql2/promise";
 import { PDFParse } from "pdf-parse";
+import { getSerenityBottleneckPrompt } from "./serenity-skill.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]$/, "");
 const DATA_DIR = path.join(root, "data");
@@ -172,6 +173,31 @@ export async function ensureResearchSchema(pool) {
       trend_state VARCHAR(128) DEFAULT '',
       risk_state VARCHAR(128) DEFAULT '',
       CONSTRAINT fk_technicals_candidate FOREIGN KEY (candidate_id) REFERENCES research_candidates(id) ON DELETE CASCADE
+    ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS research_briefs (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      brief_date DATE NOT NULL,
+      generated_at DATETIME NOT NULL,
+      trigger_type VARCHAR(64) DEFAULT '',
+      model VARCHAR(128) DEFAULT '',
+      status VARCHAR(48) NOT NULL,
+      title VARCHAR(512) DEFAULT '',
+      core_summary TEXT NULL,
+      report_count INT NOT NULL DEFAULT 0,
+      theme_count INT NOT NULL DEFAULT 0,
+      stock_count INT NOT NULL DEFAULT 0,
+      time_window VARCHAR(128) DEFAULT '',
+      brief_json LONGTEXT NULL,
+      source_report_ids LONGTEXT NULL,
+      error_message TEXT NULL,
+      created_at DATETIME NOT NULL,
+      updated_at DATETIME NOT NULL,
+      INDEX idx_research_briefs_date (brief_date),
+      INDEX idx_research_briefs_generated (generated_at),
+      INDEX idx_research_briefs_status (status),
+      INDEX idx_research_briefs_trigger (trigger_type)
     ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
   `);
 }
@@ -568,7 +594,7 @@ async function discoverCandidatesWithAi(local, contexts, stockMap) {
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: "You extract A-share stock candidates from Chinese sell-side research report snippets. Return strict JSON only. Do not treat brokers, research institutes, analysts, source citations, disclaimers, rating explanations, or generic nouns as candidates. Each candidate must be grounded in evidence and include name, optional tsCode, theme, industry, chainSegment, priceLogic, barrierReason, evidence[{reportId, excerpt}], and confidence." },
-        { role: "system", content: "你是A股产业链投研助手。只基于输入研报片段，提炼涨价逻辑、主线叠加、高壁垒环节和公司候选，返回JSON。" },
+        { role: "system", content: `你是A股产业链投研助手。只基于输入研报片段，提炼涨价逻辑、主线叠加、高壁垒环节和公司候选，返回JSON。\n${getSerenityBottleneckPrompt()}` },
         { role: "user", content: JSON.stringify(payload).slice(0, 80000) }
       ]
     })

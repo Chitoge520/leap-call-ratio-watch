@@ -122,6 +122,9 @@ let researchReports = [];
 let expandedResearchCandidate = "";
 const researchKlineCache = new Map();
 let researchBrief = null;
+let researchBriefHistory = [];
+let selectedResearchBriefDate = new Date().toISOString().slice(0, 10);
+let selectedResearchBriefHistoryId = null;
 let stockReview = null;
 let screenshotStockAnalysis = null;
 let screenshotStockSearch = "";
@@ -130,9 +133,14 @@ let screenshotStockPageSize = 20;
 let screenshotAgentAnswer = null;
 let stockPoolRows = [];
 let atrResult = null;
+let infoRadarItems = [];
+let infoRadarPage = 1;
+let infoRadarTotal = 0;
+let selectedInfoRadarId = null;
 
 ensureResearchSelectionUiClean();
 ensureResearchBriefUi();
+ensureInfoRadarUi();
 ensureScreenshotStockUi();
 ensureStockPoolUi();
 ensureAtrToolUi();
@@ -207,6 +215,7 @@ const els = {
   screenshotStockPageInfo: document.querySelector("#screenshotStockPageInfo"),
   screenshotStockPrev: document.querySelector("#screenshotStockPrev"),
   screenshotStockNext: document.querySelector("#screenshotStockNext"),
+  exportScreenshotStocks: document.querySelector("#exportScreenshotStocks"),
   screenshotStockRows: document.querySelector("#screenshotStockRows"),
   screenshotOcrStatus: document.querySelector("#screenshotOcrStatus"),
   screenshotAgentQuestion: document.querySelector("#screenshotAgentQuestion"),
@@ -216,6 +225,7 @@ const els = {
   screenshotAgentAnswer: document.querySelector("#screenshotAgentAnswer"),
   stockPoolSearch: document.querySelector("#stockPoolSearch"),
   stockPoolRefresh: document.querySelector("#stockPoolRefresh"),
+  stockPoolExport: document.querySelector("#stockPoolExport"),
   stockPoolForm: document.querySelector("#stockPoolForm"),
   stockPoolRows: document.querySelector("#stockPoolRows"),
   stockPoolStatus: document.querySelector("#stockPoolStatus"),
@@ -313,17 +323,19 @@ function ensureResearchBriefUi() {
             </div>
             <div class="brief-actions">
               <input id="datayesKeywords" placeholder="PCB MLCC 六氟化钨 CPO 液冷" />
-              <button id="runDatayesHotReports" class="primary" type="button">抓取热门行业研报</button>
+              <button id="runDatayesHotReports" class="primary" type="button">自动抓取并入库</button>
               <button id="refreshResearchBrief" class="secondary" type="button">刷新内参</button>
             </div>
           </section>
           <div id="briefMetricGrid" class="brief-metrics"></div>
           <section id="datayesCollectorPanel" class="collector-panel">
             <div>
-              <strong>萝卜投研采集脚本</strong>
-              <p>先在萝卜投研搜索页筛好行业研报，再把脚本粘贴到浏览器控制台执行。PDF 会自动保存到本地研报库并入库。</p>
+              <strong>Python HTTP 研报采集器</strong>
+              <p>服务端直接搜索萝卜投研、下载 PDF、提取正文并写入 MySQL，不使用浏览器脚本。</p>
             </div>
-            <textarea id="datayesCollectorScript" readonly placeholder="点击“抓取热门行业研报”后生成脚本"></textarea>
+            <div class="collector-controls">
+              <span>鉴权读取服务器环境变量 DATAYES_COOKIE；关键词、时间窗口和热度筛选由采集器处理。</span>
+            </div>
           </section>
           <section id="briefAlert" class="brief-alert"></section>
           <section class="brief-block brief-orange">
@@ -340,6 +352,13 @@ function ensureResearchBriefUi() {
             </div>
             <div id="briefHotReports" class="brief-report-list"></div>
           </section>
+          <section class="brief-block brief-crawler">
+            <div class="brief-block-head">
+              <strong>研报获取中枢</strong>
+              <span>来源、爬虫、入库、分析链路</span>
+            </div>
+            <div id="briefReportAcquisition"></div>
+          </section>
           <section class="brief-market">
             <h3>方向市场结构</h3>
             <div id="briefMarketStructure" class="brief-market-list"></div>
@@ -349,6 +368,7 @@ function ensureResearchBriefUi() {
       </section>
     `);
   }
+  enhanceResearchBriefUi();
   if (!document.querySelector("#stockReviewView")) {
     const framework = document.querySelector("#frameworkView");
     framework?.insertAdjacentHTML("beforebegin", `
@@ -399,6 +419,81 @@ function ensureResearchBriefUi() {
       </section>
     `);
   }
+}
+
+function enhanceResearchBriefUi() {
+  const view = document.querySelector("#researchBriefView .brief-shell");
+  if (!view || view.dataset.enhanced === "1") return;
+  view.dataset.enhanced = "1";
+  view.innerHTML = `
+    <section class="brief-hero">
+      <div>
+        <p class="eyebrow">Datayes Hot Research Brief</p>
+        <h3>绝参小作文内参</h3>
+        <p id="briefSubtitle">读取研报库、Tushare 与同花顺题材，生成主线、证据卡片和产业链追踪。</p>
+      </div>
+      <div class="brief-actions">
+        <input id="datayesKeywords" placeholder="PCB MLCC 六氟磷酸锂 CPO 液冷" />
+        <button id="runDatayesHotReports" class="primary" type="button">自动抓取并入库</button>
+        <button id="generateAiResearchBrief" class="primary" type="button">生成AI内参</button>
+        <button id="refreshResearchBrief" class="secondary" type="button">查看最新</button>
+      </div>
+    </section>
+    <section class="brief-history-panel">
+      <div class="brief-history-controls">
+        <label>内参日期 <input id="researchBriefDate" type="date" /></label>
+        <button id="loadResearchBriefHistory" class="secondary" type="button">按日期查询</button>
+      </div>
+      <div id="researchBriefHistoryList" class="brief-history-list"></div>
+    </section>
+    <div id="briefMetricGrid" class="brief-metrics"></div>
+    <section id="datayesCollectorPanel" class="collector-panel">
+      <div>
+        <strong>Python HTTP 研报采集器</strong>
+        <p>服务端直接搜索萝卜投研、下载 PDF、提取正文并写入 MySQL，不使用浏览器脚本。</p>
+      </div>
+      <div class="collector-controls">
+        <span>鉴权读取服务器环境变量 DATAYES_COOKIE；关键词、时间窗口和热度筛选由采集器处理。</span>
+      </div>
+    </section>
+    <section id="briefAlert" class="brief-alert"></section>
+    <section id="briefAiSections" class="brief-ai-sections"></section>
+    <section class="brief-block brief-orange">
+      <div class="brief-block-head">
+        <strong>热门主线时间线</strong>
+        <span>研报与候选股规则聚合</span>
+      </div>
+      <div id="briefTimeline" class="brief-timeline"></div>
+    </section>
+    <section class="brief-block brief-blue">
+      <div class="brief-block-head">
+        <strong>行业研报热榜</strong>
+        <span>按时间和热度综合排序</span>
+      </div>
+      <div id="briefHotReports" class="brief-report-list"></div>
+    </section>
+    <section class="brief-block brief-crawler">
+      <div class="brief-block-head">
+        <strong>研报获取中枢</strong>
+        <span>来源、爬虫、入库、分析链路</span>
+      </div>
+      <div id="briefReportAcquisition"></div>
+    </section>
+    <section class="brief-market">
+      <h3>方向市场结构</h3>
+      <div id="briefMarketStructure" class="brief-market-list"></div>
+    </section>
+    <section id="briefChainSections" class="brief-chain"></section>
+  `;
+  document.querySelector("#researchBriefDate").value = selectedResearchBriefDate;
+  document.querySelector("#runDatayesHotReports")?.addEventListener("click", runDatayesHotReportsV2);
+  document.querySelector("#generateAiResearchBrief")?.addEventListener("click", generateAiResearchBrief);
+  document.querySelector("#refreshResearchBrief")?.addEventListener("click", () => loadResearchBriefV2());
+  document.querySelector("#loadResearchBriefHistory")?.addEventListener("click", () => loadResearchBriefHistory());
+  document.querySelector("#researchBriefDate")?.addEventListener("change", (event) => {
+    selectedResearchBriefDate = event.target.value || new Date().toISOString().slice(0, 10);
+    loadResearchBriefHistory({ silent: true });
+  });
 }
 
 function ensureScreenshotStockUi() {
@@ -465,7 +560,7 @@ function ensureScreenshotStockUi() {
                 <p class="eyebrow">Stock Details</p>
                 <h3>二、板块 · 产业链 · 炒作逻辑 · 走势数据</h3>
               </div>
-              <span>Tushare daily / daily_basic / stock_basic</span>
+              <span>Tushare daily / daily_basic / 同花顺ths_member</span>
             </div>
             <div class="table-frame">
               <div class="screenshot-stock-tools">
@@ -484,6 +579,7 @@ function ensureScreenshotStockUi() {
                 <button id="screenshotStockPrev" class="secondary" type="button">上一页</button>
                 <span id="screenshotStockPageInfo">0 / 0</span>
                 <button id="screenshotStockNext" class="secondary" type="button">下一页</button>
+                <button id="exportScreenshotStocks" class="secondary" type="button">导出Excel</button>
               </div>
               <table class="screenshot-stock-table">
                 <thead>
@@ -524,6 +620,7 @@ function ensureStockPoolUi() {
                 <input id="stockPoolSearch" type="search" placeholder="搜索代码 / 名称 / 题材 / 标签 / 备注" />
               </label>
               <button id="stockPoolRefresh" class="secondary" type="button">刷新</button>
+              <button id="stockPoolExport" class="secondary" type="button">导出Excel</button>
             </div>
           </section>
           <form id="stockPoolForm" class="stock-pool-form">
@@ -656,6 +753,250 @@ function ensureAtrToolUi() {
       </section>
     `);
   }
+}
+
+function ensureInfoRadarUi() {
+  if (!document.querySelector('[data-view="infoRadar"]')) {
+    const briefButton = document.querySelector('[data-view="researchBrief"]');
+    briefButton?.insertAdjacentHTML("afterend", `<button class="nav-button" data-view="infoRadar">信息雷达</button>`);
+  }
+  if (document.querySelector("#infoRadarView")) return;
+  const framework = document.querySelector("#frameworkView");
+  framework?.insertAdjacentHTML("beforebegin", `
+    <section id="infoRadarView" class="view info-radar-view">
+      <div class="info-radar-shell">
+        <header class="info-radar-header">
+          <div>
+            <p class="eyebrow">Market Intelligence Radar</p>
+            <h3>全球科技信息雷达</h3>
+            <p>追踪公司原始发布、论文与技术社区信号，所有事实保留来源、时间和原文链接。</p>
+          </div>
+          <div class="info-radar-header-actions">
+            <span id="infoRadarRunStatus">尚未读取采集状态</span>
+            <button id="infoRadarTranslate" class="secondary" type="button">补全翻译</button>
+            <button id="infoRadarCollect" class="primary" type="button">立即采集</button>
+          </div>
+        </header>
+
+        <section id="infoRadarMetrics" class="info-radar-metrics"></section>
+
+        <div class="info-radar-workbench">
+          <aside class="info-radar-filters">
+            <div class="info-radar-panel-head"><strong>检索条件</strong><button id="infoRadarReset" class="secondary" type="button">重置</button></div>
+            <label>全文搜索<input id="infoRadarSearch" type="search" placeholder="公司、技术、题材或关键词" /></label>
+            <label>日期<input id="infoRadarDate" type="date" /></label>
+            <label>信源等级
+              <select id="infoRadarTier"><option value="">全部等级</option><option value="A">A 原始信源</option><option value="B">B 专业资料</option><option value="C">C 社区线索</option></select>
+            </label>
+            <label>信息类型
+              <select id="infoRadarCategory"><option value="">全部类型</option><option value="company">公司发布</option><option value="paper">论文</option><option value="community">社区</option></select>
+            </label>
+            <div class="info-radar-legend">
+              <strong>评分口径</strong>
+              <p><b>可靠性</b>衡量信源是否为公司、监管或专业原始资料。</p>
+              <p><b>相关性</b>衡量内容与科技产业主题的匹配程度。</p>
+              <p><b>影响力</b>衡量发布、订单、产能、政策等潜在催化强度。</p>
+            </div>
+          </aside>
+
+          <section class="info-radar-stream">
+            <div class="info-radar-panel-head">
+              <div><strong>事件流</strong><span id="infoRadarCount">0 条</span></div>
+              <select id="infoRadarPageSize" aria-label="每页数量"><option value="20">20 / 页</option><option value="40">40 / 页</option><option value="80">80 / 页</option></select>
+            </div>
+            <div id="infoRadarList" class="info-radar-list"><p class="info-radar-empty">进入页面后读取真实数据。</p></div>
+            <footer class="info-radar-pagination">
+              <button id="infoRadarPrev" class="secondary" type="button">上一页</button>
+              <span id="infoRadarPageLabel">第 1 页</span>
+              <button id="infoRadarNext" class="secondary" type="button">下一页</button>
+            </footer>
+          </section>
+
+          <aside id="infoRadarDetail" class="info-radar-detail">
+            <div class="info-radar-empty"><strong>证据详情</strong><p>选择一条事件，查看来源、原始摘要和三项评分。</p></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  `);
+  const refresh = () => { infoRadarPage = 1; loadInfoRadar(); };
+  document.querySelector("#infoRadarCollect")?.addEventListener("click", collectInfoRadar);
+  document.querySelector("#infoRadarTranslate")?.addEventListener("click", translateInfoRadar);
+  document.querySelector("#infoRadarSearch")?.addEventListener("input", debounce(refresh, 320));
+  document.querySelector("#infoRadarDate")?.addEventListener("change", refresh);
+  document.querySelector("#infoRadarTier")?.addEventListener("change", refresh);
+  document.querySelector("#infoRadarCategory")?.addEventListener("change", refresh);
+  document.querySelector("#infoRadarPageSize")?.addEventListener("change", refresh);
+  document.querySelector("#infoRadarReset")?.addEventListener("click", () => {
+    ["#infoRadarSearch", "#infoRadarDate", "#infoRadarTier", "#infoRadarCategory"].forEach((selector) => {
+      const field = document.querySelector(selector);
+      if (field) field.value = "";
+    });
+    refresh();
+  });
+  document.querySelector("#infoRadarPrev")?.addEventListener("click", () => {
+    if (infoRadarPage > 1) { infoRadarPage -= 1; loadInfoRadar(); }
+  });
+  document.querySelector("#infoRadarNext")?.addEventListener("click", () => {
+    const pageSize = Number(document.querySelector("#infoRadarPageSize")?.value || 20);
+    if (infoRadarPage * pageSize < infoRadarTotal) { infoRadarPage += 1; loadInfoRadar(); }
+  });
+}
+
+async function loadInfoRadar() {
+  const list = document.querySelector("#infoRadarList");
+  if (!list) return;
+  list.innerHTML = `<p class="info-radar-empty">正在读取信息库...</p>`;
+  const params = new URLSearchParams({
+    page: String(infoRadarPage),
+    pageSize: document.querySelector("#infoRadarPageSize")?.value || "20"
+  });
+  const fields = { search: "#infoRadarSearch", date: "#infoRadarDate", tier: "#infoRadarTier", category: "#infoRadarCategory" };
+  Object.entries(fields).forEach(([key, selector]) => {
+    const value = document.querySelector(selector)?.value?.trim();
+    if (value) params.set(key, value);
+  });
+  try {
+    const [itemsResponse, metricsResponse] = await Promise.all([
+      fetch(`/api/info-radar/items?${params}`, { cache: "no-store" }),
+      fetch("/api/info-radar/metrics", { cache: "no-store" })
+    ]);
+    if (!itemsResponse.ok) throw new Error((await itemsResponse.json()).error || "信息列表读取失败");
+    const payload = await itemsResponse.json();
+    const metrics = metricsResponse.ok ? await metricsResponse.json() : {};
+    infoRadarItems = payload.items || [];
+    infoRadarTotal = Number(payload.total || 0);
+    renderInfoRadarMetrics(metrics);
+    renderInfoRadarList();
+  } catch (error) {
+    list.innerHTML = `<p class="info-radar-empty">${escapeHtmlText(error.message)}</p>`;
+  }
+}
+
+function renderInfoRadarMetrics(metrics) {
+  const target = document.querySelector("#infoRadarMetrics");
+  if (!target) return;
+  const healthy = `${Number(metrics.healthySources || 0)} / ${Number(metrics.totalSources || 0)}`;
+  target.innerHTML = [
+    [metrics.today || 0, "今日新增", "按原文发布时间统计"],
+    [metrics.highSignal || 0, "高信号", "综合评分达到 75"],
+    [healthy, "健康信源", "最近采集未返回错误"],
+    [`${Number(metrics.translated || 0)} / ${Number(metrics.total || 0)}`, "中文翻译", `待翻译 ${Number(metrics.pendingTranslation || 0)} 条`],
+    [metrics.averageScore || 0, "平均评分", "可靠性、相关性、影响力加权"]
+  ].map(([value, label, note]) => `<article><strong>${value}</strong><span>${label}</span><small>${note}</small></article>`).join("");
+  const run = metrics.latestRun;
+  document.querySelector("#infoRadarRunStatus").textContent = run
+    ? `最近采集 ${formatInfoRadarDate(run.finishedAt || run.startedAt)} · ${run.status} · 新增 ${run.inserted || 0}`
+    : "尚无采集记录";
+}
+
+function renderInfoRadarList() {
+  const list = document.querySelector("#infoRadarList");
+  const pageSize = Number(document.querySelector("#infoRadarPageSize")?.value || 20);
+  document.querySelector("#infoRadarCount").textContent = `${infoRadarTotal} 条`;
+  document.querySelector("#infoRadarPageLabel").textContent = `第 ${infoRadarPage} / ${Math.max(1, Math.ceil(infoRadarTotal / pageSize))} 页`;
+  document.querySelector("#infoRadarPrev").disabled = infoRadarPage <= 1;
+  document.querySelector("#infoRadarNext").disabled = infoRadarPage * pageSize >= infoRadarTotal;
+  if (!infoRadarItems.length) {
+    list.innerHTML = `<p class="info-radar-empty">当前条件下没有信息。可以调整筛选或执行一次采集。</p>`;
+    return;
+  }
+  list.innerHTML = infoRadarItems.map((item) => `
+    <button class="info-radar-row ${selectedInfoRadarId === item.id ? "active" : ""}" data-info-id="${item.id}" type="button">
+      <div class="info-radar-row-meta"><span class="source-tier tier-${item.tier}">${item.tier}</span><b>${escapeHtmlText(item.sourceName)}</b><time>${formatInfoRadarDate(item.publishedAt || item.collectedAt)}</time><em>${Math.round(Number(item.totalScore || 0))}</em></div>
+      <strong>${escapeHtmlText(item.titleZh || item.title)}</strong>
+      <p>${escapeHtmlText(item.summaryZh || item.summary || "暂无摘要")}</p>
+      <div class="info-radar-tags">${(item.themes || []).map((theme) => `<span>${escapeHtmlText(theme)}</span>`).join("") || `<span>待归类</span>`}</div>
+    </button>
+  `).join("");
+  list.querySelectorAll("[data-info-id]").forEach((button) => button.addEventListener("click", () => showInfoRadarDetail(Number(button.dataset.infoId))));
+}
+
+async function showInfoRadarDetail(id) {
+  selectedInfoRadarId = id;
+  renderInfoRadarList();
+  const target = document.querySelector("#infoRadarDetail");
+  target.innerHTML = `<p class="info-radar-empty">正在读取证据...</p>`;
+  try {
+    const response = await fetch(`/api/info-radar/items/${id}`, { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.json()).error || "详情读取失败");
+    const item = await response.json();
+    target.innerHTML = `
+      <header><span class="source-tier tier-${item.tier}">${item.tier}</span><div><strong>${escapeHtmlText(item.sourceName)}</strong><small>${escapeHtmlText(item.category)} · ${escapeHtmlText(item.region)}</small></div></header>
+      <h4>${escapeHtmlText(item.titleZh || item.title)}</h4>
+      <p class="info-radar-detail-time">发布 ${formatInfoRadarDate(item.publishedAt)} · 收集 ${formatInfoRadarDate(item.collectedAt)}</p>
+      <div class="info-radar-score-grid">
+        ${renderInfoRadarScore("可靠性", item.reliabilityScore)}
+        ${renderInfoRadarScore("相关性", item.relevanceScore)}
+        ${renderInfoRadarScore("影响力", item.impactScore)}
+      </div>
+      <section><strong>中文摘要</strong><p>${escapeHtmlText(item.summaryZh || "翻译尚未完成，当前显示英文原文。")}</p></section>
+      <section class="info-radar-original"><strong>英文原文</strong><h5>${escapeHtmlText(item.title)}</h5><p>${escapeHtmlText(item.summary || "来源未提供摘要。")}</p><small>翻译状态：${escapeHtmlText(item.translationStatus || "pending")} · ${escapeHtmlText(item.translationModel || "-")}</small></section>
+      <section><strong>主题映射</strong><div class="info-radar-tags">${(item.themes || []).map((theme) => `<span>${escapeHtmlText(theme)}</span>`).join("") || "待归类"}</div></section>
+      <a class="primary info-radar-source-link" href="${escapeHtmlText(item.url)}" target="_blank" rel="noopener noreferrer">打开原始来源</a>
+    `;
+  } catch (error) {
+    target.innerHTML = `<p class="info-radar-empty">${escapeHtmlText(error.message)}</p>`;
+  }
+}
+
+function renderInfoRadarScore(label, value) {
+  const score = Math.max(0, Math.min(100, Number(value || 0)));
+  return `<div><span>${label}</span><strong>${Math.round(score)}</strong><i><b style="width:${score}%"></b></i></div>`;
+}
+
+async function collectInfoRadar() {
+  const button = document.querySelector("#infoRadarCollect");
+  button.disabled = true;
+  button.textContent = "采集中...";
+  try {
+    const response = await fetch("/api/info-radar/collect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ limit: 12 })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "采集失败");
+    infoRadarPage = 1;
+    await loadInfoRadar();
+  } catch (error) {
+    alert(`信息采集失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "立即采集";
+  }
+}
+
+async function translateInfoRadar() {
+  const button = document.querySelector("#infoRadarTranslate");
+  button.disabled = true;
+  button.textContent = "翻译中...";
+  try {
+    const response = await fetch("/api/info-radar/translate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ limit: 60 })
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "翻译失败");
+    const result = await response.json();
+    await loadInfoRadar();
+    if (result.failed) alert(`已翻译 ${result.translated} 条，${result.failed} 条失败，可稍后重试。`);
+  } catch (error) {
+    alert(`信息翻译失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "补全翻译";
+  }
+}
+
+function formatInfoRadarDate(value) {
+  if (!value) return "时间未知";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function debounce(fn, wait) {
+  let timer;
+  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
 }
 
 function loadRecords() {
@@ -873,7 +1214,7 @@ function renderCnReview() {
     <article>
       <span>${row.name || row.code}</span>
       <strong class="${number(row.changeRate) >= 0 ? "positive" : "negative"}">${formatSignedPct(row.changeRate)}</strong>
-      <small>${formatPrice(row.lastPrice)} · ${compactCn(row.turnover)}</small>
+      <small>${row.style || row.code || ""} · ${formatPrice(row.lastPrice)} · ${compactCn(row.turnover)}</small>
     </article>
   `).join("");
 
@@ -889,6 +1230,18 @@ function renderCnReview() {
   `).join("");
 
   els.cnPlaybook.innerHTML = `
+    ${(cnReview.reviewMode || []).length ? `
+      <article class="cn-review-mode">
+        <h4>固定复盘模式</h4>
+        ${(cnReview.reviewMode || []).map((item) => `
+          <div class="cn-review-step">
+            <strong>${item.section || "-"}</strong>
+            <p>${item.conclusion || "-"}</p>
+            <small>${item.evidence || item.focus || ""}</small>
+          </div>
+        `).join("")}
+      </article>
+    ` : ""}
     <article>
       <h4>仓位与节奏</h4>
       <p>${playbook.position || "-"}</p>
@@ -2292,10 +2645,98 @@ async function loadResearchBrief({ silent = false } = {}) {
     const response = await fetch("/api/research-brief/latest", { cache: "no-store" });
     if (!response.ok) throw new Error((await response.json()).error || "主线内参生成失败");
     researchBrief = await response.json();
-    renderResearchBrief();
+    renderResearchBriefV2();
   } catch (error) {
     if (!silent) alert(error.message);
   }
+}
+
+async function loadResearchBriefV2({ silent = false } = {}) {
+  try {
+    const response = await fetch("/api/research-brief/latest", { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.json()).error || "Research brief load failed");
+    researchBrief = await response.json();
+    selectedResearchBriefHistoryId = researchBrief.historyId || researchBrief.historyRecord?.id || null;
+    selectedResearchBriefDate = (researchBrief.historyRecord?.briefDate || researchBrief.generatedAt || new Date().toISOString()).slice(0, 10);
+    const dateInput = document.querySelector("#researchBriefDate");
+    if (dateInput) dateInput.value = selectedResearchBriefDate;
+    renderResearchBriefV2();
+    await loadResearchBriefHistory({ silent: true });
+  } catch (error) {
+    if (!silent) alert(error.message);
+  }
+}
+
+async function generateAiResearchBrief() {
+  const button = document.querySelector("#generateAiResearchBrief");
+  const previous = button?.textContent || "";
+  try {
+    if (button) {
+      button.disabled = true;
+      button.textContent = "生成中...";
+    }
+    const response = await fetch("/api/research-brief/generate-ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ triggerType: "manual", windowDays: 7 })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "AI brief generation failed");
+    researchBrief = payload.brief || null;
+    selectedResearchBriefHistoryId = payload.record?.id || researchBrief?.historyId || null;
+    selectedResearchBriefDate = (payload.record?.briefDate || researchBrief?.generatedAt || new Date().toISOString()).slice(0, 10);
+    const dateInput = document.querySelector("#researchBriefDate");
+    if (dateInput) dateInput.value = selectedResearchBriefDate;
+    renderResearchBriefV2();
+    await loadResearchBriefHistory({ silent: true });
+  } catch (error) {
+    await loadResearchBriefHistory({ silent: true });
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = previous;
+    }
+  }
+}
+
+async function loadResearchBriefHistory({ silent = false } = {}) {
+  const dateInput = document.querySelector("#researchBriefDate");
+  const date = dateInput?.value || selectedResearchBriefDate || new Date().toISOString().slice(0, 10);
+  selectedResearchBriefDate = date;
+  try {
+    const response = await fetch(`/api/research-brief/history?date=${encodeURIComponent(date)}`, { cache: "no-store" });
+    if (!response.ok) throw new Error((await response.json()).error || "Research brief history load failed");
+    const payload = await response.json();
+    researchBriefHistory = payload.records || [];
+    renderResearchBriefHistory();
+  } catch (error) {
+    researchBriefHistory = [];
+    renderResearchBriefHistory();
+    if (!silent) alert(error.message);
+  }
+}
+
+async function loadResearchBriefHistoryRecord(id) {
+  const response = await fetch(`/api/research-brief/history/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (!response.ok) throw new Error((await response.json()).error || "Research brief history record load failed");
+  const payload = await response.json();
+  researchBrief = payload.record?.brief || null;
+  selectedResearchBriefHistoryId = payload.record?.id || id;
+  renderResearchBriefV2();
+  renderResearchBriefHistory();
+}
+
+async function deleteResearchBriefHistory(id) {
+  if (!confirm("确定删除这条内参历史记录吗？")) return;
+  const response = await fetch(`/api/research-brief/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!response.ok) throw new Error((await response.json()).error || "Delete failed");
+  if (selectedResearchBriefHistoryId === id) {
+    selectedResearchBriefHistoryId = null;
+    researchBrief = null;
+  }
+  await loadResearchBriefHistory({ silent: true });
+  if (!researchBrief) await loadResearchBriefV2({ silent: true });
 }
 
 async function runDatayesHotReports() {
@@ -2315,7 +2756,7 @@ async function runDatayesHotReports() {
     if (!response.ok) throw new Error((await response.json()).error || "热门研报任务失败");
     const payload = await response.json();
     researchBrief = payload.brief || null;
-    renderResearchBrief();
+    renderResearchBriefV2();
     alert(payload.message || "任务已完成");
   } catch (error) {
     alert(error.message);
@@ -2334,29 +2775,18 @@ async function runDatayesHotReportsV2() {
   try {
     if (button) {
       button.disabled = true;
-      button.textContent = "生成脚本中...";
+      button.textContent = "抓取并入库中...";
     }
     const response = await fetch("/api/datayes/hot-reports/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keywords, windowDays: 7, limit: 8 })
+      body: JSON.stringify({ keywords, windowDays: 90, limit: 8 })
     });
     if (!response.ok) throw new Error((await response.json()).error || "热门研报任务失败");
     const payload = await response.json();
     researchBrief = payload.brief || null;
-    const scriptBox = document.querySelector("#datayesCollectorScript");
-    if (scriptBox && payload.collectorScript) {
-      scriptBox.value = payload.collectorScript;
-      try {
-        await navigator.clipboard.writeText(payload.collectorScript);
-      } catch {
-        // Clipboard may be blocked; the generated script remains selectable.
-      }
-    }
-    renderResearchBrief();
-    alert(payload.collectorScript
-      ? "采集脚本已生成。请到已登录的萝卜投研搜索结果页打开控制台粘贴执行；PDF 会回传到本系统。"
-      : (payload.message || "任务已完成"));
+    renderResearchBriefV2();
+    alert(payload.message || "研报抓取与入库已完成");
   } catch (error) {
     alert(error.message);
   } finally {
@@ -2365,6 +2795,71 @@ async function runDatayesHotReportsV2() {
       button.textContent = previous;
     }
   }
+}
+
+function renderResearchBriefV2() {
+  if (!document.querySelector("#researchBriefView")) return;
+  const brief = researchBrief;
+  if (!brief) {
+    document.querySelector("#briefMetricGrid").innerHTML = "";
+    document.querySelector("#briefAlert").innerHTML = "等待生成主线内参。";
+    document.querySelector("#briefAiSections").innerHTML = "";
+    renderResearchBriefHistory();
+    return;
+  }
+  document.querySelector("#briefSubtitle").textContent = `生成时间 ${formatResearchEvidenceDate(brief.generatedAt)} · ${brief.source || "research-db"} · ${brief.model || ""}`;
+  document.querySelector("#briefMetricGrid").innerHTML = (brief.metrics || []).map((metric) => `
+    <article>
+      <span>${escapeHtmlText(metric.label)}</span>
+      <strong>${escapeHtmlText(metric.value)}</strong>
+      ${metric.note ? `<small>${escapeHtmlText(metric.note)}</small>` : ""}
+    </article>
+  `).join("");
+  document.querySelector("#briefAlert").innerHTML = `<strong>${brief.status === "failed" ? "AI 生成失败" : "主线提示"}</strong><p>${escapeHtmlText(brief.errorMessage || brief.coreSummary || brief.alert || "-")}</p>`;
+  document.querySelector("#briefAiSections").innerHTML = renderAiResearchBriefSections(brief);
+  renderResearchBriefHistory();
+  document.querySelector("#briefTimeline").innerHTML = (brief.themes || []).map((theme, index) => `
+    <article class="brief-timeline-item tone-${escapeHtmlText(theme.tone || "blue")}">
+      <div class="brief-date">${index < 3 ? "TOP" + (index + 1) : "近7日"}</div>
+      <div>
+        <h4>${escapeHtmlText(theme.title)}</h4>
+        <p>${escapeHtmlText((theme.bullets || [])[0] || theme.subtitle || "")}</p>
+        <small>${escapeHtmlText((theme.reports || []).slice(0, 2).join(" / ") || "等待更多研报证据")}</small>
+      </div>
+    </article>
+  `).join("");
+  document.querySelector("#briefHotReports").innerHTML = (brief.hotReports || []).map((report) => `
+    <article>
+      <div>
+        <strong>${escapeHtmlText(report.title)}</strong>
+        <p>${escapeHtmlText(report.broker || "-")} · ${escapeHtmlText(report.date || "-")} · ${escapeHtmlText(report.status || "-")}</p>
+      </div>
+      <span>${number(report.heat).toFixed(0)}</span>
+    </article>
+  `).join("");
+  const acquisitionTarget = document.querySelector("#briefReportAcquisition");
+  if (acquisitionTarget) acquisitionTarget.innerHTML = renderReportAcquisition(brief.reportAcquisition || {});
+  document.querySelector("#briefMarketStructure").innerHTML = (brief.marketStructure || []).map((item) => `
+    <article>
+      <strong>${escapeHtmlText(item.title)}</strong>
+      <p>${escapeHtmlText(item.body)}</p>
+    </article>
+  `).join("");
+  document.querySelector("#briefChainSections").innerHTML = (brief.chainSections || []).map((section) => `
+    <section class="brief-chain-section tone-${escapeHtmlText(section.tone || "blue")}">
+      <h3>${escapeHtmlText(section.title)}</h3>
+      <div class="brief-chain-grid">
+        ${(section.cards || []).map((card) => `
+          <article>
+            <strong>${escapeHtmlText(card.name)} ${card.code ? `<small>${escapeHtmlText(card.code)}</small>` : ""}</strong>
+            <h4>${escapeHtmlText(card.title || "-")}</h4>
+            <p>${escapeHtmlText(card.body || "-")}</p>
+            <div>${(card.tags || []).map((tag) => `<span>${escapeHtmlText(tag)}</span>`).join("")}</div>
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `).join("");
 }
 
 function renderResearchBrief() {
@@ -2402,6 +2897,11 @@ function renderResearchBrief() {
       <span>${number(report.heat).toFixed(0)}</span>
     </article>
   `).join("");
+  const acquisition = brief.reportAcquisition || {};
+  const acquisitionTarget = document.querySelector("#briefReportAcquisition");
+  if (acquisitionTarget) {
+    acquisitionTarget.innerHTML = renderReportAcquisition(acquisition);
+  }
   document.querySelector("#briefMarketStructure").innerHTML = (brief.marketStructure || []).map((item) => `
     <article>
       <strong>${escapeHtmlText(item.title)}</strong>
@@ -2423,6 +2923,151 @@ function renderResearchBrief() {
       </div>
     </section>
   `).join("");
+}
+
+function renderResearchBriefHistory() {
+  const target = document.querySelector("#researchBriefHistoryList");
+  if (!target) return;
+  if (!researchBriefHistory.length) {
+    target.innerHTML = `<article class="brief-history-empty">该日期暂无 AI 内参记录，可点击“生成AI内参”创建一条。</article>`;
+    return;
+  }
+  target.innerHTML = researchBriefHistory.map((record) => `
+    <article class="${selectedResearchBriefHistoryId === record.id ? "active" : ""}">
+      <button type="button" data-brief-history-id="${record.id}">
+        <strong>${escapeHtmlText(formatBriefTime(record.generatedAt))}</strong>
+        <span>${escapeHtmlText(formatBriefTrigger(record.triggerType))}</span>
+        <small>${escapeHtmlText(record.status)} · ${escapeHtmlText(record.model || "-")} · 研报${number(record.reportCount)} / 主线${number(record.themeCount)} / 个股${number(record.stockCount)}</small>
+        ${record.errorMessage ? `<em>${escapeHtmlText(record.errorMessage)}</em>` : ""}
+      </button>
+      <button class="brief-history-delete" type="button" data-brief-delete-id="${record.id}">删除</button>
+    </article>
+  `).join("");
+  target.querySelectorAll("[data-brief-history-id]").forEach((button) => {
+    button.addEventListener("click", () => {
+      loadResearchBriefHistoryRecord(Number(button.dataset.briefHistoryId)).catch((error) => alert(error.message));
+    });
+  });
+  target.querySelectorAll("[data-brief-delete-id]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteResearchBriefHistory(Number(button.dataset.briefDeleteId)).catch((error) => alert(error.message));
+    });
+  });
+}
+
+function renderAiResearchBriefSections(brief = {}) {
+  const mainThemes = Array.isArray(brief.mainThemes) ? brief.mainThemes : [];
+  const tracking = Array.isArray(brief.trackingDirections) ? brief.trackingDirections : [];
+  const quickScans = Array.isArray(brief.quickScans) ? brief.quickScans : [];
+  const resonance = Array.isArray(brief.resonance) ? brief.resonance : [];
+  const external = Array.isArray(brief.externalSupplements) ? brief.externalSupplements : [];
+  if (!mainThemes.length && !tracking.length && !quickScans.length && !resonance.length && !external.length) return "";
+  return `
+    ${brief.marketPulse ? `
+      <section class="brief-ai-market">
+        <strong>${escapeHtmlText(brief.marketPulse.title || "盘面")}</strong>
+        <p>${escapeHtmlText(brief.marketPulse.body || brief.marketPulse.summary || "")}</p>
+      </section>
+    ` : ""}
+    ${mainThemes.map((theme, index) => `
+      <section class="brief-ai-theme tone-${escapeHtmlText(theme.tone || ["orange", "blue", "cyan", "pink"][index % 4])}">
+        <div class="brief-block-head">
+          <strong>${escapeHtmlText(theme.title || `主线${index + 1}`)}</strong>
+          <span>${escapeHtmlText(theme.summary || "")}</span>
+        </div>
+        <div class="brief-ai-card-grid">
+          ${(theme.evidenceCards || theme.cards || []).map((card) => `
+            <article>
+              <div>
+                <strong>${escapeHtmlText(card.title || "-")}</strong>
+                <span>${"★".repeat(Math.max(1, Math.min(5, Number(card.stars || 3))))}</span>
+              </div>
+              <p>${escapeHtmlText(card.body || card.summary || "-")}</p>
+              <small>${escapeHtmlText(card.sourceType || "research")} ${Array.isArray(card.reportIds) && card.reportIds.length ? `#${card.reportIds.join(" #")}` : ""}</small>
+              <div class="brief-ai-tags">
+                ${(card.tags || []).map((tag) => `<b>${escapeHtmlText(tag)}</b>`).join("")}
+                ${(card.stocks || []).slice(0, 5).map((stock) => `<b>${escapeHtmlText(stock.name || stock.tsCode || stock)}</b>`).join("")}
+              </div>
+            </article>
+          `).join("")}
+        </div>
+      </section>
+    `).join("")}
+    ${tracking.length ? renderBriefMiniSection("追踪方向", tracking) : ""}
+    ${quickScans.length ? renderBriefMiniSection("更多赛道速览", quickScans) : ""}
+    ${resonance.length ? renderBriefMiniSection("观点共振", resonance) : ""}
+    ${external.length ? renderBriefMiniSection("外部补充", external) : ""}
+  `;
+}
+
+function renderBriefMiniSection(title, rows) {
+  return `
+    <section class="brief-ai-mini">
+      <div class="brief-block-head"><strong>${escapeHtmlText(title)}</strong><span>${rows.length} 条</span></div>
+      <div class="brief-ai-mini-grid">
+        ${rows.map((row) => `
+          <article>
+            <strong>${escapeHtmlText(row.title || "-")}</strong>
+            <p>${escapeHtmlText(row.body || row.summary || "")}</p>
+            ${Array.isArray(row.chain) ? `<small>${row.chain.map(escapeHtmlText).join(" -> ")}</small>` : ""}
+            <div class="brief-ai-tags">${(row.tags || []).map((tag) => `<b>${escapeHtmlText(tag)}</b>`).join("")}</div>
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+function formatBriefTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || "-") : date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+}
+
+function formatBriefTrigger(value) {
+  if (value === "manual") return "手动生成";
+  if (value === "auto-datayes-finish") return "爬虫自动";
+  return value || "生成";
+}
+
+function renderReportAcquisition(acquisition = {}) {
+  const statusCards = Array.isArray(acquisition.statusCards) ? acquisition.statusCards : [];
+  const channels = Array.isArray(acquisition.channels) ? acquisition.channels : [];
+  const pipeline = Array.isArray(acquisition.pipeline) ? acquisition.pipeline : [];
+  return `
+    <div class="brief-crawler-summary">
+      <div>
+        <strong>${escapeHtmlText(acquisition.title || "研报获取中枢")}</strong>
+        <p>${escapeHtmlText(acquisition.summary || "等待研报入库后生成来源和采集链路。")}</p>
+      </div>
+      <span>${escapeHtmlText(acquisition.crawlerAnswer || "可接入登录态爬虫、手工上传和公开站点适配器。")}</span>
+    </div>
+    <div class="brief-crawler-metrics">
+      ${statusCards.map((item) => `
+        <article>
+          <span>${escapeHtmlText(item.label || "-")}</span>
+          <strong>${escapeHtmlText(item.value || "-")}</strong>
+          <small>${escapeHtmlText(item.note || "")}</small>
+        </article>
+      `).join("")}
+    </div>
+    <div class="brief-crawler-channels">
+      ${channels.map((channel) => `
+        <article>
+          <div>
+            <strong>${escapeHtmlText(channel.name || "-")}</strong>
+            <span>${escapeHtmlText(channel.mode || "-")}</span>
+          </div>
+          <p>${escapeHtmlText(channel.capability || "-")}</p>
+          <small>${escapeHtmlText(channel.crawler || "-")}</small>
+          <small>${escapeHtmlText(channel.limitation || "")}</small>
+        </article>
+      `).join("")}
+    </div>
+    <ol class="brief-crawler-pipeline">
+      ${pipeline.map((item) => `<li>${escapeHtmlText(item)}</li>`).join("")}
+    </ol>
+  `;
 }
 
 async function loadStockReview({ silent = false } = {}) {
@@ -2591,6 +3236,8 @@ function screenshotStockSearchText(stock) {
     stock.name,
     stock.theme,
     stock.sector,
+    ...(stock.thsConcepts || []),
+    ...(stock.thsIndustries || []),
     stock.area,
     stock.market,
     stock.speculationLogic,
@@ -2701,7 +3348,11 @@ function renderScreenshotStockRow(stock) {
     <tr>
       <td><strong>${escapeHtmlText(stock.name || "-")}</strong><small>${escapeHtmlText(stock.tsCode || "")}</small></td>
       <td>${strategyPill(stock.theme || "-", "neutral")}</td>
-      <td>${escapeHtmlText(stock.sector || "-")}<small>${escapeHtmlText([stock.area, stock.market].filter(Boolean).join(" / "))}</small></td>
+      <td>
+        ${escapeHtmlText(stock.sector || "-")}
+        <small>${escapeHtmlText([stock.area, stock.market].filter(Boolean).join(" / "))}</small>
+        <small>${escapeHtmlText([stock.themeSource, stock.sectorSource].filter(Boolean).join(" / "))}</small>
+      </td>
       <td>
         <strong>${deepseekChain.upstream || deepseekChain.midstream || deepseekChain.downstream ? "DeepSeek拆链" : "规则拆链"}</strong>
         ${chain.chainSegment ? `<small>环节：${escapeHtmlText(chain.chainSegment)}</small>` : ""}
@@ -2817,6 +3468,56 @@ async function deleteStockPoolRow(row) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "删除失败");
   await loadStockPool({ silent: true });
+}
+
+async function exportScreenshotStocksExcel() {
+  if (!screenshotStockAnalysis?.stocks?.length) {
+    alert("请先运行一次截图选股分析，再导出Excel。");
+    return;
+  }
+  const filteredStocks = filterScreenshotStocks(screenshotStockAnalysis.stocks || []);
+  await downloadExcelFromResponse("/api/screenshot-stocks/export-excel", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      summary: screenshotStockAnalysis.summary || {},
+      stocks: filteredStocks,
+      query: screenshotStockSearch
+    })
+  });
+}
+
+async function exportStockPoolExcel() {
+  const params = new URLSearchParams();
+  const query = els.stockPoolSearch?.value?.trim() || "";
+  if (query) params.set("q", query);
+  params.set("limit", "5000");
+  await downloadExcelFromResponse(`/api/screenshot-stock-pool/export-excel?${params.toString()}`);
+}
+
+async function downloadExcelFromResponse(url, options = {}) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    let message = "导出失败";
+    try {
+      const payload = await response.json();
+      message = payload.error || message;
+    } catch {
+      message = await response.text() || message;
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const disposition = response.headers.get("content-disposition") || "";
+  const fileNameMatch = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^"]+)"?/i);
+  link.href = objectUrl;
+  link.download = decodeURIComponent(fileNameMatch?.[1] || fileNameMatch?.[2] || `stock-export-${Date.now()}.xls`);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 async function runAtrTool(event) {
@@ -2953,7 +3654,7 @@ function renderAll() {
   renderJobStatus();
   renderCnReview();
   renderResearchSelection();
-  renderResearchBrief();
+  renderResearchBriefV2();
   renderStockReview();
   renderScreenshotStockAnalysis();
 }
@@ -2975,6 +3676,7 @@ function switchView(view) {
     framework: "监控框架"
   };
   if (view === "researchBrief") titleMap.researchBrief = "主线内参";
+  if (view === "infoRadar") titleMap.infoRadar = "全球科技信息雷达";
   if (view === "stockReview") titleMap.stockReview = "联合投研复盘";
   if (view === "screenshotStocks") titleMap.screenshotStocks = "截图选股";
   if (view === "stockPool") titleMap.stockPool = "股票池库";
@@ -2982,7 +3684,8 @@ function switchView(view) {
   els.pageTitle.textContent = view === "researchSelection" ? "研报驱动选股" : titleMap[view];
   if (view === "cnReview" && !cnReview) loadCnReview({ silent: true });
   if (view === "researchSelection") loadResearchSelection({ silent: true });
-  if (view === "researchBrief" && !researchBrief) loadResearchBrief({ silent: true });
+  if (view === "researchBrief" && !researchBrief) loadResearchBriefV2({ silent: true });
+  if (view === "infoRadar") loadInfoRadar();
   if (view === "stockReview" && !stockReview) loadStockReview({ silent: true });
   if (view === "screenshotStocks") renderScreenshotStockAnalysis();
   if (view === "stockPool") loadStockPool({ silent: true });
@@ -3063,8 +3766,6 @@ els.importResearchReports?.addEventListener("click", importResearchReportDirecto
 els.runResearchSelection?.addEventListener("click", runResearchSelectionAnalysis);
 els.runResearchAiSelection?.addEventListener("click", runResearchSelectionAiAnalysis);
 els.refreshResearchSelection?.addEventListener("click", () => loadResearchSelection());
-document.querySelector("#runDatayesHotReports")?.addEventListener("click", runDatayesHotReportsV2);
-document.querySelector("#refreshResearchBrief")?.addEventListener("click", () => loadResearchBrief());
 document.querySelector("#generateStockReview")?.addEventListener("click", () => loadStockReview());
 els.analyzeScreenshotStocks?.addEventListener("click", analyzeScreenshotStocks);
 els.screenshotStockSearch?.addEventListener("input", (event) => {
@@ -3085,6 +3786,9 @@ els.screenshotStockNext?.addEventListener("click", () => {
   screenshotStockPage += 1;
   renderScreenshotStockAnalysis();
 });
+els.exportScreenshotStocks?.addEventListener("click", () => {
+  exportScreenshotStocksExcel().catch((error) => alert(error.message));
+});
 els.screenshotAgentAsk?.addEventListener("click", () => askScreenshotAgent());
 els.screenshotAgentSummary?.addEventListener("click", () => {
   if (els.screenshotAgentQuestion) els.screenshotAgentQuestion.value = "请用TradingAgents-style研究委员会方式总结当前股票池：主线、强弱、风险和明日验证点。";
@@ -3096,6 +3800,9 @@ els.screenshotAgentLeaders?.addEventListener("click", () => {
 });
 els.stockPoolRefresh?.addEventListener("click", () => loadStockPool());
 els.stockPoolSearch?.addEventListener("input", () => loadStockPool({ silent: true }));
+els.stockPoolExport?.addEventListener("click", () => {
+  exportStockPoolExcel().catch((error) => alert(error.message));
+});
 els.stockPoolForm?.addEventListener("submit", (event) => {
   saveStockPoolForm(event).catch((error) => alert(error.message));
 });

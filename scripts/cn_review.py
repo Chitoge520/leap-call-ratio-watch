@@ -50,6 +50,16 @@ THEME_KEYWORDS = {
     "资源周期": ["煤炭", "钢铁", "有色", "矿", "石油", "化工", "黄金", "稀土"],
     "军工": ["军工", "航天", "航空", "兵器", "船舶", "卫星"],
 }
+INDEX_CODES = [
+    ("000001.SH", "上证指数", "沪市主板"),
+    ("399001.SZ", "深证成指", "深市综合"),
+    ("399006.SZ", "创业板指", "成长风格"),
+    ("000688.SH", "科创50", "硬科技"),
+    ("000300.SH", "沪深300", "大盘核心"),
+    ("000905.SH", "中证500", "中盘成长"),
+    ("000852.SH", "中证1000", "小盘弹性"),
+    ("899050.BJ", "北证50", "北交所"),
+]
 
 
 def main():
@@ -77,7 +87,10 @@ def main():
     indices = fetch_indices(client, trade_date)
     generated_at = datetime.now(timezone.utc).isoformat()
     report = build_review(generated_at, trade_date, rows, indices, max_stocks)
-    report["strategyCandidates"] = build_strategy_candidates(report, rows, client, trade_date)
+    if os.getenv("CN_REVIEW_SKIP_STRATEGY", "0") == "1":
+        report["strategyCandidates"] = []
+    else:
+        report["strategyCandidates"] = build_strategy_candidates(report, rows, client, trade_date)
     report["summary"]["strategyTechnicalCoverage"] = len(
         [row for row in report["strategyCandidates"] if row.get("technical", {}).get("historyRows", 0) >= 20]
     )
@@ -98,9 +111,11 @@ class TushareClient:
         self.sleep_ms = int(os.getenv("TUSHARE_SLEEP_MS", "250"))
         self.retries = max(1, int(os.getenv("TUSHARE_RETRIES", "3")))
         self.retry_delay_ms = int(os.getenv("TUSHARE_RETRY_DELAY_MS", "1500"))
+        self.timeout_seconds = max(3, int(os.getenv("TUSHARE_TIMEOUT_SECONDS", "12")))
         CACHE_DIR.mkdir(exist_ok=True)
         self.pro = ts.pro_api(token)
         self.pro._DataApi__http_url = self.url
+        self.pro._DataApi__timeout = self.timeout_seconds
 
     def query(self, api_name, params=None, fields=""):
         params = params or {}
@@ -324,10 +339,9 @@ def fetch_volume_breakout_rows(client, trade_date, liquid_rows, breakout_min):
 
 def fetch_indices(client, trade_date):
     result = []
-    fetch_all = os.getenv("CN_REVIEW_FETCH_ALL_INDICES", "0") == "1"
-    active_codes = INDEX_CODES if fetch_all else INDEX_CODES[:1]
-    empty_codes = [] if fetch_all else INDEX_CODES[1:]
-    for code, name in active_codes:
+    for item in INDEX_CODES:
+        code, name = item[0], item[1]
+        style = item[2] if len(item) > 2 else ""
         try:
             rows = client.query(
                 "index_daily",
@@ -338,13 +352,23 @@ def fetch_indices(client, trade_date):
             print(f"index_daily skipped for {code}: {exc}")
             rows = []
         if not rows:
-            result.append({"code": code, "name": name, "lastPrice": 0, "changeRate": 0, "turnover": 0, "volume": 0})
+            result.append({
+                "code": code,
+                "name": name,
+                "style": style,
+                "lastPrice": 0,
+                "changeRate": 0,
+                "turnover": 0,
+                "volume": 0,
+                "dataStatus": "missing",
+            })
             continue
         raw = rows[0]
         result.append(
             {
                 "code": code,
                 "name": name,
+                "style": style,
                 "lastPrice": pick_number(raw, "close"),
                 "change": pick_number(raw, "change"),
                 "changeRate": pick_number(raw, "pct_chg"),
@@ -354,10 +378,9 @@ def fetch_indices(client, trade_date):
                 "high": pick_number(raw, "high"),
                 "low": pick_number(raw, "low"),
                 "prevClose": pick_number(raw, "pre_close"),
+                "dataStatus": "ok",
             }
         )
-    for code, name in empty_codes:
-        result.append({"code": code, "name": name, "lastPrice": 0, "changeRate": 0, "turnover": 0, "volume": 0})
     return result
 
 
@@ -452,6 +475,8 @@ def build_review(generated_at, trade_date, rows, indices, max_stocks):
             "次日计划：把仓位、确认信号、风险线和观察名单写成可执行清单。",
         ],
         "summary": summary,
+        "reviewMode": build_review_mode(summary, themes, indices, rows),
+        "indexStructure": build_index_structure(indices),
         "indices": indices,
         "themes": themes,
         "leaders": leaders,
@@ -522,6 +547,159 @@ def build_playbook(summary, themes, indices):
         risks.append(f"{'、'.join(weak_indices[:3])} 仍在走弱，注意指数背离。")
     if not risks:
         risks.append("最大风险是缩量冲高回落，强主题次日需要继续放量。")
+
+    watchlist = []
+    for theme in themes[:3]:
+        watchlist.extend(theme.get("leaders", [])[:3])
+    deduped = dedupe_rows(watchlist)[:10]
+    headline = f"{trade_state_prefix(summary)}：{market_state}，主线看 {top_theme.get('theme', '暂无明确主题')}"
+    return {
+        "headline": headline,
+        "position": position,
+        "confirmations": confirmations,
+        "risks": risks,
+        "watchlist": deduped,
+    }
+
+
+def build_index_structure(indices):
+    valid = [row for row in indices if row.get("dataStatus") == "ok"]
+    if not valid:
+        return {
+            "direction": "指数数据缺失",
+            "strong": [],
+            "weak": [],
+            "divergence": "暂无法判断指数分化",
+            "riskLevel": "未知",
+        }
+
+    strong = sorted(valid, key=lambda row: row.get("changeRate", 0), reverse=True)[:3]
+    weak = sorted(valid, key=lambda row: row.get("changeRate", 0))[:3]
+    positives = [row for row in valid if row.get("changeRate", 0) > 0]
+    negatives = [row for row in valid if row.get("changeRate", 0) < 0]
+    avg_change = average([row.get("changeRate", 0) for row in valid])
+    growth_names = {"创业板指", "科创50", "中证1000"}
+    core_names = {"上证指数", "沪深300"}
+    growth = average([row.get("changeRate", 0) for row in valid if row.get("name") in growth_names])
+    core = average([row.get("changeRate", 0) for row in valid if row.get("name") in core_names])
+    if len(positives) >= max(5, len(valid) * 0.65):
+        direction = "多数指数同向走强"
+    elif len(negatives) >= max(5, len(valid) * 0.65):
+        direction = "多数指数同向走弱"
+    elif growth - core >= 0.8:
+        direction = "成长风格强于权重"
+    elif core - growth >= 0.8:
+        direction = "权重风格强于成长"
+    else:
+        direction = "指数分化震荡"
+
+    divergence = f"成长指数均值 {format_signed_pct(growth)}，核心权重均值 {format_signed_pct(core)}，指数均值 {format_signed_pct(avg_change)}。"
+    risk_level = "低" if avg_change > 0.5 and len(negatives) <= 2 else "高" if avg_change < -0.8 or len(negatives) >= 5 else "中"
+    return {
+        "direction": direction,
+        "strong": strong,
+        "weak": weak,
+        "divergence": divergence,
+        "riskLevel": risk_level,
+    }
+
+
+def build_review_mode(summary, themes, indices, rows):
+    index_structure = build_index_structure(indices)
+    turnover = summary.get("totalTurnover", 0)
+    top_theme = themes[0] if themes else {}
+    second_theme = themes[1] if len(themes) > 1 else {}
+    breadth_text = f"上涨 {summary.get('advancers')} 家、下跌 {summary.get('decliners')} 家，上涨占比 {summary.get('upRatio', 0) * 100:.1f}%，中位数涨跌幅 {format_signed_pct(summary.get('medianChangeRate'))}。"
+    limit_text = f"涨停 {summary.get('limitUp')} 家、跌停 {summary.get('limitDown')} 家，情绪温度 {summary.get('emotionScore')}/100。"
+    theme_text = "暂无清晰主线"
+    if top_theme:
+        theme_text = f"{top_theme.get('theme')} 领跑，热度 {top_theme.get('heatScore')}，成交额 {format_cn_money(top_theme.get('turnover'))}。"
+        if second_theme:
+            theme_text += f" 次强方向为 {second_theme.get('theme')}。"
+    return [
+        {
+            "section": "1. 指数结构",
+            "focus": "先判断市场是共振上涨、权重托盘、成长领涨还是普跌退潮。",
+            "conclusion": index_structure.get("direction"),
+            "evidence": index_structure.get("divergence"),
+        },
+        {
+            "section": "2. 市场宽度",
+            "focus": "用上涨家数和中位数涨跌幅确认赚钱效应，而不是只看上证指数。",
+            "conclusion": breadth_text,
+            "evidence": limit_text,
+        },
+        {
+            "section": "3. 量能资金",
+            "focus": "确认行情是否有成交额承接，缩量上涨按反抽处理，放量共振才提高仓位。",
+            "conclusion": f"全市场成交额 {format_cn_money(turnover)}。",
+            "evidence": "万亿以上偏主动，八千亿附近偏结构轮动，明显缩量则降低追高优先级。",
+        },
+        {
+            "section": "4. 题材主线",
+            "focus": "按热度、成交额、涨停数量和龙头表现区分主线、轮动和一日游。",
+            "conclusion": theme_text,
+            "evidence": "优先跟踪热度前列且有成交额支撑的方向，弱主题只做观察。",
+        },
+        {
+            "section": "5. 情绪周期",
+            "focus": "用涨跌停、连板/高标和亏钱效应判断进攻、防守还是试错。",
+            "conclusion": summary.get("marketState"),
+            "evidence": f"情绪温度 {summary.get('emotionScore')}/100，指数风险 {index_structure.get('riskLevel')}。",
+        },
+        {
+            "section": "6. 风险背离",
+            "focus": "重点找指数涨但个股跌、主线强但后排掉队、放量滞涨等背离。",
+            "conclusion": build_risk_conclusion(summary, index_structure),
+            "evidence": "若次日指数放量长阴、主题热度跌出前列或中位数转弱，降低仓位。",
+        },
+        {
+            "section": "7. 次日计划",
+            "focus": "只把可执行观察点写入计划：看什么、什么条件买、错了怎么卖。",
+            "conclusion": "围绕前三主线和策略候选做低吸/确认，不追无量冲高。",
+            "evidence": "以指数不破位、主题继续放量、个股站稳关键价为触发条件。",
+        },
+    ]
+
+
+def build_risk_conclusion(summary, index_structure):
+    if summary.get("medianChangeRate", 0) < 0 and summary.get("upRatio", 0) < 0.45:
+        return "市场宽度偏弱，指数上涨也可能只是权重护盘。"
+    if index_structure.get("riskLevel") == "高":
+        return "主要指数弱势较多，先控制仓位和追高。"
+    if summary.get("limitDown", 0) > max(summary.get("limitUp", 0) * 0.6, 20):
+        return "跌停数量偏多，亏钱效应仍需观察。"
+    return "暂无系统性退潮信号，主要风险是缩量冲高回落。"
+
+
+def build_playbook(summary, themes, indices):
+    top_theme = themes[0] if themes else {}
+    market_state = summary.get("marketState", "中性震荡")
+    if summary["emotionScore"] >= 70:
+        position = "市场热度偏强，可以围绕主线做进攻，但只追确认后的强势股。"
+    elif summary["emotionScore"] >= 45:
+        position = "市场处在结构性可交易区间，适合小仓位跟踪主线，等待指数和量能进一步确认。"
+    else:
+        position = "市场宽度偏弱，仓位以防守为主，只保留最强主题的观察单。"
+
+    index_structure = build_index_structure(indices)
+    confirmations = [
+        f"指数结构：{index_structure.get('direction')}，{index_structure.get('divergence')}",
+        f"全市场上涨占比 {summary['upRatio'] * 100:.1f}%。",
+        f"涨停 {summary['limitUp']} 家，跌停 {summary['limitDown']} 家。",
+        f"成交额约 {format_cn_money(summary['totalTurnover'])}。",
+    ]
+    if top_theme:
+        confirmations.append(
+            f"最强主题是 {top_theme['theme']}，热度 {top_theme['heatScore']}，成交额 {format_cn_money(top_theme['turnover'])}。"
+        )
+
+    risks = [build_risk_conclusion(summary, index_structure)]
+    weak_indices = [row["name"] for row in indices if row.get("dataStatus") == "ok" and row.get("changeRate", 0) < -0.5]
+    if weak_indices:
+        risks.append(f"{'、'.join(weak_indices[:3])} 仍在走弱，注意指数背离。")
+    if summary["medianChangeRate"] < 0:
+        risks.append("中位数涨跌幅为负，说明赚钱效应弱于表层指数。")
 
     watchlist = []
     for theme in themes[:3]:
@@ -1136,6 +1314,108 @@ def build_html(markdown):
     )
 
 
+def build_data_gaps(rows):
+    gaps = [
+        "Tushare 日线接口不包含实时盘口，A股复盘默认用于盘后研究。",
+        "指数、个股、主题强度来自同一交易日快照；若部分 index_daily 接口失败，会在指数结构中保留缺失占位。",
+        "策略候选使用日线、成交额、行业/主题和估值字段；更严格的分时买点需要额外分钟线验证。",
+    ]
+    missing_basic = len([row for row in rows if not row.get("peTtm") and not row.get("marketVal")])
+    if missing_basic:
+        gaps.append(f"{missing_basic} 只股票缺少 daily_basic 估值字段，可能由 Tushare 权限或当日数据缺口造成。")
+    return gaps
+
+
+def build_markdown(report):
+    summary = report["summary"]
+    playbook = report.get("playbook", {})
+    index_structure = report.get("indexStructure") or build_index_structure(report.get("indices", []))
+    lines = [
+        "# A股全面复盘",
+        "",
+        f"- 数据源：Tushare",
+        f"- 交易日：{summary.get('reviewDate')}",
+        f"- 生成时间：{report.get('generatedAt')}",
+        f"- 市场状态：{summary.get('marketState')}，情绪温度 {summary.get('emotionScore')}/100",
+        f"- 上涨/下跌：{summary.get('advancers')} / {summary.get('decliners')}，涨停/跌停：{summary.get('limitUp')} / {summary.get('limitDown')}",
+        f"- 全市场成交额：{format_cn_money(summary.get('totalTurnover'))}",
+        "",
+        "## 今日一句话",
+        "",
+        playbook.get("headline", ""),
+        "",
+        "## 固定复盘模式",
+        "",
+    ]
+    for item in report.get("reviewMode", []):
+        lines.extend([
+            f"### {item.get('section')}",
+            "",
+            f"- 关注点：{item.get('focus')}",
+            f"- 结论：{item.get('conclusion')}",
+            f"- 证据：{item.get('evidence')}",
+            "",
+        ])
+
+    lines.extend(["## 指数结构", ""])
+    lines.append(f"- 结构判断：{index_structure.get('direction')}；风险等级：{index_structure.get('riskLevel')}")
+    lines.append(f"- 风格分化：{index_structure.get('divergence')}")
+    for row in report.get("indices", []):
+        status = "" if row.get("dataStatus") == "ok" else "（缺失）"
+        lines.append(
+            f"- {row.get('name')}[{row.get('style') or '-'}]：{format_signed_pct(row.get('changeRate'))}，成交额 {format_cn_money(row.get('turnover'))}{status}"
+        )
+
+    lines.extend(["", "## 主线题材", ""])
+    for theme in report.get("themes", [])[:8]:
+        leaders = " / ".join(f"{row.get('name')} {format_signed_pct(row.get('changeRate'))}" for row in theme.get("leaders", [])[:3])
+        lines.append(
+            f"- {theme.get('theme')}：热度 {theme.get('heatScore')}，均涨幅 {format_signed_pct(theme.get('averageChangeRate'))}，上涨占比 {theme.get('breadth', 0) * 100:.1f}%，成交额 {format_cn_money(theme.get('turnover'))}。{leaders}"
+        )
+
+    lines.extend(["", "## 次日计划", "", playbook.get("position", "")])
+    for key, title in (("confirmations", "确认信号"), ("risks", "风险线")):
+        lines.extend(["", f"### {title}", ""])
+        for item in playbook.get(key, []):
+            lines.append(f"- {item}")
+
+    lines.extend(["", "## 策略候选", ""])
+    for row in report.get("strategyCandidates", [])[:10]:
+        decision = row.get("strategyDecision", {})
+        entry = decision.get("entryZone", {})
+        lines.append(
+            f"- {row.get('code')} {row.get('name')}：{row.get('theme')}，评分 {row.get('totalScore')}，动作 {decision.get('decision')}，入场 {entry.get('low')} - {entry.get('high')}，止损 {decision.get('stopLoss')}，目标 {decision.get('takeProfit')}。"
+        )
+
+    lines.extend(["", "## 数据缺口", ""])
+    for item in report.get("dataGaps", []):
+        lines.append(f"- {item}")
+    return "\n".join(lines) + "\n"
+
+
+def build_html(markdown):
+    body = []
+    for line in markdown.splitlines():
+        if line.startswith("# "):
+            body.append(f"<h1>{escape_html(line[2:])}</h1>")
+        elif line.startswith("## "):
+            body.append(f"<h2>{escape_html(line[3:])}</h2>")
+        elif line.startswith("### "):
+            body.append(f"<h3>{escape_html(line[4:])}</h3>")
+        elif line.startswith("- "):
+            body.append(f"<p class='bullet'>{escape_html(line)}</p>")
+        elif line.strip():
+            body.append(f"<p>{escape_html(line)}</p>")
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>A股全面复盘</title>"
+        "<style>body{font-family:Arial,'Microsoft YaHei',sans-serif;max-width:1040px;margin:40px auto;line-height:1.75;color:#17211d;background:#f7faf8}"
+        "h1{font-size:32px}h2{margin-top:32px;border-left:4px solid #1f8f62;padding-left:10px}h3{margin-top:22px;color:#1b5d45}"
+        "p{margin:7px 0}.bullet{background:#fff;border:1px solid #e4ebe7;border-radius:8px;padding:8px 10px}</style></head><body>"
+        + "\n".join(body)
+        + "</body></html>"
+    )
+
+
 def is_mainland_common_stock(code, name):
     if is_special_treatment_stock(name):
         return False
@@ -1210,6 +1490,24 @@ def financial_quality(row):
     if market_val and market_val < 5_000_000_000:
         return "小市值波动"
     return "待跟踪"
+
+
+def classify_market(score, up_ratio, limit_up, limit_down):
+    if score >= 72 and up_ratio >= 0.58:
+        return "强势进攻"
+    if score >= 55:
+        return "结构性机会"
+    if score >= 40 and limit_down <= max(limit_up, 20):
+        return "中性震荡"
+    return "防守观察"
+
+
+def trade_state_prefix(summary):
+    if summary.get("emotionScore", 0) >= 70:
+        return "情绪升温"
+    if summary.get("emotionScore", 0) >= 45:
+        return "结构轮动"
+    return "风险偏弱"
 
 
 def classify_market(score, up_ratio, limit_up, limit_down):

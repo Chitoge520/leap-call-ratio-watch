@@ -15,8 +15,13 @@ import {
 import {
   buildResearchBrief,
   buildStockReview,
-  runDatayesHotReportJob
+  deleteResearchBriefHistoryRecord,
+  generateAiResearchBrief,
+  getLatestStoredResearchBrief,
+  getResearchBriefHistoryRecord,
+  listResearchBriefHistory
 } from "./scripts/research-brief-core.mjs";
+import { runDatayesPythonCrawler } from "./scripts/datayes-python-run.mjs";
 import {
   buildDatayesCollectorScript,
   datayesDownloadDir,
@@ -129,6 +134,49 @@ async function handleApi(url, response, request) {
     return;
   }
 
+  if (url.pathname === "/api/info-radar/collect" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const result = await runInfoRadarCollection({ limit: Number(body.limit || 12) });
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/info-radar/translate" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const result = await translatePendingInfoRadarItems({ limit: Number(body.limit || 40) });
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname === "/api/info-radar/items" && request.method === "GET") {
+    sendJson(response, 200, await listInfoRadarItems(url.searchParams));
+    return;
+  }
+
+  if (url.pathname === "/api/info-radar/metrics" && request.method === "GET") {
+    sendJson(response, 200, await getInfoRadarMetrics());
+    return;
+  }
+
+  if (url.pathname === "/api/info-radar/sources" && request.method === "GET") {
+    await ensureInfoRadarSchema();
+    const sources = await mysqlAll(`SELECT source_key AS sourceKey, name, tier, category, region, homepage_url AS homepageUrl,
+      enabled, last_success_at AS lastSuccessAt, last_error AS lastError FROM info_sources ORDER BY tier, name`);
+    sendJson(response, 200, { sources });
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/info-radar/items/") && request.method === "GET") {
+    const id = Number(url.pathname.replace("/api/info-radar/items/", ""));
+    if (!Number.isInteger(id) || id < 1) {
+      sendJson(response, 400, { error: "Invalid information item id." });
+      return;
+    }
+    const item = await getInfoRadarItem(id);
+    sendJson(response, item ? 200 : 404, item || { error: "Information item not found." });
+    return;
+  }
+
   if (url.pathname === "/api/research-reports" && request.method === "GET") {
     const reports = await listResearchReports();
     sendJson(response, 200, reports);
@@ -186,7 +234,59 @@ async function handleApi(url, response, request) {
     return;
   }
 
+  if (url.pathname === "/api/research-brief/generate-ai" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    try {
+      const result = await generateAiResearchBrief({
+        triggerType: body.triggerType || "manual",
+        windowDays: body.windowDays || 7
+      });
+      sendJson(response, 200, result);
+    } catch (error) {
+      sendJson(response, 502, {
+        error: error.message,
+        brief: error.brief || null,
+        record: error.record || null
+      });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/research-brief/history" && request.method === "GET") {
+    const date = normalizeBriefDate(url.searchParams.get("date"));
+    const result = await listResearchBriefHistory({ date });
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/research-brief/history/")) {
+    const id = Number(url.pathname.replace("/api/research-brief/history/", ""));
+    if (!Number.isFinite(id) || id <= 0) {
+      sendJson(response, 400, { error: "Invalid research brief history id." });
+      return;
+    }
+    if (request.method === "GET") {
+      const record = await getResearchBriefHistoryRecord(id);
+      if (!record) {
+        sendJson(response, 404, { error: "Research brief history record not found." });
+        return;
+      }
+      sendJson(response, 200, { record });
+      return;
+    }
+    if (request.method === "DELETE") {
+      const result = await deleteResearchBriefHistoryRecord(id);
+      sendJson(response, 200, result);
+      return;
+    }
+  }
+
   if (url.pathname === "/api/research-brief/latest" && request.method === "GET") {
+    const stored = await getLatestStoredResearchBrief().catch(() => null);
+    if (stored?.brief) {
+      sendJson(response, 200, { ...stored.brief, historyId: stored.id, historyRecord: stored });
+      return;
+    }
     const result = await buildResearchBrief();
     sendJson(response, 200, result);
     return;
@@ -270,6 +370,44 @@ async function handleApi(url, response, request) {
     return;
   }
 
+  if (url.pathname === "/api/screenshot-stocks/export-excel" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const stocks = Array.isArray(body.stocks) ? body.stocks : [];
+    if (!stocks.length) {
+      sendJson(response, 400, { error: "No stocks to export." });
+      return;
+    }
+    sendExcelHtml(response, {
+      fileName: `screenshot-stocks-${dateStamp()}.xls`,
+      title: "截图选股个股数据",
+      rows: stocks.map(normalizeScreenshotAnalysisExportRow),
+      meta: [
+        ["导出时间", new Date().toLocaleString("zh-CN", { hour12: false })],
+        ["交易日", body.summary?.tradeDate || ""],
+        ["搜索过滤", body.query || ""],
+        ["股票数量", stocks.length]
+      ]
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/screenshot-stock-pool/export-excel" && request.method === "GET") {
+    const query = String(url.searchParams.get("q") || "").trim();
+    const limit = Math.min(5000, Math.max(20, Number(url.searchParams.get("limit") || 5000)));
+    const rows = await listScreenshotStockPool(query, limit);
+    sendExcelHtml(response, {
+      fileName: `stock-pool-${dateStamp()}.xls`,
+      title: "股票池库",
+      rows: rows.map(normalizeStockPoolExportRow),
+      meta: [
+        ["导出时间", new Date().toLocaleString("zh-CN", { hour12: false })],
+        ["搜索过滤", query],
+        ["记录数量", rows.length]
+      ]
+    });
+    return;
+  }
+
   if (url.pathname === "/api/screenshot-stock-pool" && request.method === "GET") {
     const query = String(url.searchParams.get("q") || "").trim();
     const limit = Math.min(1000, Math.max(20, Number(url.searchParams.get("limit") || 500)));
@@ -314,13 +452,8 @@ async function handleApi(url, response, request) {
 
   if (url.pathname === "/api/datayes/hot-reports/run" && request.method === "POST") {
     const body = await readJsonBody(request);
-    const result = await runDatayesHotReportJob(body);
-    result.collectorScript = buildDatayesCollectorScript({
-      keywords: body.keywords,
-      limit: body.limit || 8,
-      endpoint: `http://localhost:${port}/api/datayes/receive-pdf`,
-      finishEndpoint: `http://localhost:${port}/api/datayes/finish`
-    });
+    const result = await runDatayesPythonCrawler(body);
+    result.brief = await buildResearchBrief();
     sendJson(response, 200, result);
     return;
   }
@@ -329,6 +462,8 @@ async function handleApi(url, response, request) {
     const script = buildDatayesCollectorScript({
       keywords: url.searchParams.get("keywords") || "",
       limit: url.searchParams.get("limit") || 8,
+      scrollRounds: url.searchParams.get("scrollRounds") || 5,
+      crawlDelayMs: url.searchParams.get("crawlDelayMs") || 900,
       endpoint: `http://localhost:${port}/api/datayes/receive-pdf`,
       finishEndpoint: `http://localhost:${port}/api/datayes/finish`
     });
@@ -369,8 +504,16 @@ async function handleApi(url, response, request) {
       aiError = error.message;
       selection = await runResearchSelection({ requireAi: false });
     }
-    const brief = await buildResearchBrief();
-    sendCorsJson(response, 200, { status: "analyzed", imported, selection, brief, aiError });
+    let brief;
+    let briefError = "";
+    try {
+      const generated = await generateAiResearchBrief({ triggerType: "auto-datayes-finish", windowDays: body.windowDays || 7 });
+      brief = generated.brief;
+    } catch (error) {
+      briefError = error.message;
+      brief = error.brief || await buildResearchBrief();
+    }
+    sendCorsJson(response, 200, { status: "analyzed", imported, selection, brief, aiError, briefError });
     return;
   }
 
@@ -526,9 +669,137 @@ function sendCorsJson(response, status, payload) {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "content-type"
+    "access-control-allow-headers": "content-type, sentry-trace, baggage, traceparent, tracestate",
+    "access-control-max-age": "86400"
   });
   response.end(JSON.stringify(payload));
+}
+
+function sendExcelHtml(response, { fileName, title, rows, meta = [] }) {
+  const headers = Object.keys(rows[0] || {});
+  const metaRows = meta.filter(([, value]) => value !== undefined && value !== null && value !== "");
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: "Microsoft YaHei", Arial, sans-serif; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #999; padding: 6px 8px; mso-number-format:"\\@"; vertical-align: top; }
+    th { background: #dbeafe; font-weight: 700; }
+    .meta th { background: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <h2>${escapeHtml(title)}</h2>
+  ${metaRows.length ? `<table class="meta">${metaRows.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join("")}</table><br />` : ""}
+  <table>
+    <thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead>
+    <tbody>
+      ${rows.map((row) => `<tr>${headers.map((header) => `<td>${escapeHtml(row[header])}</td>`).join("")}</tr>`).join("")}
+    </tbody>
+  </table>
+</body>
+</html>`;
+  response.writeHead(200, {
+    "content-type": "application/vnd.ms-excel; charset=utf-8",
+    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "cache-control": "no-store"
+  });
+  response.end(`\ufeff${html}`);
+}
+
+function normalizeScreenshotAnalysisExportRow(stock) {
+  const basic = stock.basic || {};
+  const trend = stock.trend || {};
+  const baseChain = stock.chain || {};
+  const deepseekChain = stock.deepseekChain || {};
+  const chain = deepseekChain.upstream || deepseekChain.midstream || deepseekChain.downstream ? deepseekChain : baseChain;
+  return {
+    "股票代码": stock.tsCode || "",
+    "股票名称": stock.name || "",
+    "题材": stock.theme || "",
+    "板块": stock.sector || "",
+    "同花顺概念": Array.isArray(stock.thsConcepts) ? stock.thsConcepts.join(" / ") : "",
+    "同花顺行业": Array.isArray(stock.thsIndustries) ? stock.thsIndustries.join(" / ") : "",
+    "题材来源": stock.themeSource || "",
+    "板块来源": stock.sectorSource || "",
+    "地区": stock.area || "",
+    "市场": stock.market || "",
+    "产业链环节": chain.chainSegment || "",
+    "上游": chain.upstream || "",
+    "中游": chain.midstream || "",
+    "下游": chain.downstream || "",
+    "产业链依据": chain.evidence || "",
+    "拆链来源": chain === deepseekChain ? "DeepSeek" : "规则/Tushare",
+    "炒作逻辑": stock.speculationLogic || "",
+    "走势状态": trend.state || "",
+    "20日涨跌幅": numberOrBlank(trend.return20),
+    "60日涨跌幅": numberOrBlank(trend.return60),
+    "MA5": numberOrBlank(trend.ma5),
+    "MA20": numberOrBlank(trend.ma20),
+    "MA60": numberOrBlank(trend.ma60),
+    "距60日高点": numberOrBlank(trend.distanceFromHigh60),
+    "收盘价": numberOrBlank(basic.close),
+    "涨跌幅": numberOrBlank(basic.pctChg),
+    "换手率": numberOrBlank(basic.turnoverRate),
+    "量比": numberOrBlank(basic.volumeRatio),
+    "PE_TTM": numberOrBlank(basic.peTtm),
+    "PB": numberOrBlank(basic.pb),
+    "总市值万元": numberOrBlank(basic.totalMv),
+    "流通市值万元": numberOrBlank(basic.circMv)
+  };
+}
+
+function normalizeStockPoolExportRow(row) {
+  return {
+    "股票代码": row.tsCode || "",
+    "股票名称": row.name || "",
+    "题材": row.theme || "",
+    "板块": row.sector || "",
+    "标签": row.tags || "",
+    "备注": row.note || "",
+    "来源": row.source || "",
+    "创建时间": formatExportDate(row.createdAt),
+    "更新时间": formatExportDate(row.updatedAt),
+    "最近分析时间": formatExportDate(row.lastAnalyzedAt)
+  };
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function numberOrBlank(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : "";
+}
+
+function formatExportDate(value) {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function dateStamp() {
+  return new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+}
+
+function normalizeBriefDate(value) {
+  const text = String(value || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: process.env.RESEARCH_BRIEF_TIMEZONE || "Asia/Hong_Kong",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
 }
 
 async function readMultipartPdfFiles(request) {
@@ -711,6 +982,303 @@ async function mysqlRun(sql, params = []) {
   const pool = await getMysqlPool();
   const [result] = await pool.execute(sql, params);
   return { changes: result.affectedRows || 0, lastID: result.insertId || 0 };
+}
+
+let infoRadarReadyPromise = null;
+
+async function ensureInfoRadarColumn(name, definition) {
+  const row = await mysqlGet("SHOW COLUMNS FROM info_items LIKE ?", [name]);
+  if (!row) await mysqlRun(`ALTER TABLE info_items ADD COLUMN \`${name}\` ${definition}`);
+}
+
+async function ensureInfoRadarSchema() {
+  if (!mysqlUrl) throw new Error("MYSQL_URL is required for the information radar.");
+  if (!infoRadarReadyPromise) {
+    infoRadarReadyPromise = (async () => {
+      await mysqlRun(`CREATE TABLE IF NOT EXISTS info_sources (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        source_key VARCHAR(96) NOT NULL UNIQUE,
+        name VARCHAR(255) NOT NULL,
+        tier CHAR(1) NOT NULL DEFAULT 'C',
+        category VARCHAR(64) NOT NULL DEFAULT 'news',
+        region VARCHAR(64) NOT NULL DEFAULT 'overseas',
+        language VARCHAR(32) NOT NULL DEFAULT '',
+        feed_url TEXT NULL,
+        homepage_url TEXT NULL,
+        enabled TINYINT NOT NULL DEFAULT 1,
+        last_success_at DATETIME(3) NULL,
+        last_error TEXT NULL,
+        created_at DATETIME(3) NOT NULL,
+        updated_at DATETIME(3) NOT NULL,
+        INDEX idx_info_sources_tier (tier),
+        INDEX idx_info_sources_category (category)
+      ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await mysqlRun(`CREATE TABLE IF NOT EXISTS info_collection_runs (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        started_at DATETIME(3) NOT NULL,
+        finished_at DATETIME(3) NULL,
+        status VARCHAR(32) NOT NULL,
+        source_count INT NOT NULL DEFAULT 0,
+        fetched_count INT NOT NULL DEFAULT 0,
+        inserted_count INT NOT NULL DEFAULT 0,
+        updated_count INT NOT NULL DEFAULT 0,
+        error_count INT NOT NULL DEFAULT 0,
+        errors_json LONGTEXT NULL,
+        INDEX idx_info_runs_started (started_at),
+        INDEX idx_info_runs_status (status)
+      ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await mysqlRun(`CREATE TABLE IF NOT EXISTS info_items (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        item_hash CHAR(64) NOT NULL UNIQUE,
+        source_id BIGINT NOT NULL,
+        title VARCHAR(1024) NOT NULL,
+        title_zh VARCHAR(1024) NULL,
+        url TEXT NOT NULL,
+        summary LONGTEXT NULL,
+        summary_zh LONGTEXT NULL,
+        published_at DATETIME(3) NULL,
+        collected_at DATETIME(3) NOT NULL,
+        language VARCHAR(32) DEFAULT '',
+        themes_json TEXT NULL,
+        entities_json LONGTEXT NULL,
+        reliability_score DECIMAL(6,2) NOT NULL DEFAULT 0,
+        relevance_score DECIMAL(6,2) NOT NULL DEFAULT 0,
+        impact_score DECIMAL(6,2) NOT NULL DEFAULT 0,
+        total_score DECIMAL(6,2) NOT NULL DEFAULT 0,
+        verification_status VARCHAR(32) NOT NULL DEFAULT 'single_source',
+        translation_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+        translation_model VARCHAR(128) NULL,
+        translation_error TEXT NULL,
+        raw_json LONGTEXT NULL,
+        created_at DATETIME(3) NOT NULL,
+        updated_at DATETIME(3) NOT NULL,
+        INDEX idx_info_items_published (published_at),
+        INDEX idx_info_items_score (total_score),
+        INDEX idx_info_items_source (source_id),
+        CONSTRAINT fk_info_items_source FOREIGN KEY (source_id) REFERENCES info_sources(id)
+      ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await ensureInfoRadarColumn("title_zh", "VARCHAR(1024) NULL AFTER title");
+      await ensureInfoRadarColumn("summary_zh", "LONGTEXT NULL AFTER summary");
+      await ensureInfoRadarColumn("translation_status", "VARCHAR(32) NOT NULL DEFAULT 'pending' AFTER verification_status");
+      await ensureInfoRadarColumn("translation_model", "VARCHAR(128) NULL AFTER translation_status");
+      await ensureInfoRadarColumn("translation_error", "TEXT NULL AFTER translation_model");
+    })().catch((error) => {
+      infoRadarReadyPromise = null;
+      throw error;
+    });
+  }
+  return infoRadarReadyPromise;
+}
+
+async function runInfoRadarCollection({ limit = 12 } = {}) {
+  await ensureInfoRadarSchema();
+  const startedAt = new Date();
+  const run = await mysqlRun(
+    "INSERT INTO info_collection_runs (started_at, status) VALUES (?, 'running')",
+    [mysqlDateTime(startedAt)]
+  );
+  try {
+    const output = await runProcess("python", ["scripts/info_radar_collector.py", "--limit", String(Math.max(1, Math.min(30, limit)))], {
+      envOverrides: { PYTHONUTF8: "1" }
+    });
+    const payload = JSON.parse(extractJsonLine(output));
+    const now = mysqlDateTime(new Date());
+    const sourceIds = new Map();
+    for (const source of payload.sources || []) {
+      await mysqlRun(`INSERT INTO info_sources
+        (source_key, name, tier, category, region, language, feed_url, homepage_url, enabled, last_success_at, last_error, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)
+        ON DUPLICATE KEY UPDATE name=VALUES(name), tier=VALUES(tier), category=VALUES(category), region=VALUES(region),
+          language=VALUES(language), feed_url=VALUES(feed_url), homepage_url=VALUES(homepage_url),
+          last_success_at=VALUES(last_success_at), last_error=NULL, updated_at=VALUES(updated_at)`,
+      [source.key, source.name, source.tier, source.category, source.region, source.language, source.url, source.homepage, now, now, now]);
+      const row = await mysqlGet("SELECT id FROM info_sources WHERE source_key = ?", [source.key]);
+      sourceIds.set(source.key, row.id);
+    }
+    for (const failure of payload.errors || []) {
+      await mysqlRun("UPDATE info_sources SET last_error = ?, updated_at = ? WHERE source_key = ?", [failure.error, now, failure.source_key]);
+    }
+    let inserted = 0;
+    let updated = 0;
+    for (const item of payload.items || []) {
+      const result = await mysqlRun(`INSERT INTO info_items
+        (item_hash, source_id, title, url, summary, published_at, collected_at, language, themes_json, entities_json,
+         reliability_score, relevance_score, impact_score, total_score, verification_status, raw_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 'single_source', ?, ?, ?)
+        ON DUPLICATE KEY UPDATE title=VALUES(title), summary=VALUES(summary), published_at=VALUES(published_at),
+          themes_json=VALUES(themes_json), reliability_score=VALUES(reliability_score), relevance_score=VALUES(relevance_score),
+          impact_score=VALUES(impact_score), total_score=VALUES(total_score), raw_json=VALUES(raw_json), updated_at=VALUES(updated_at)`,
+      [item.item_hash, sourceIds.get(item.source_key), item.title, item.url, item.summary,
+        item.published_at ? mysqlDateTime(item.published_at) : null, now, item.language,
+        JSON.stringify(item.themes || []), item.reliability_score, item.relevance_score, item.impact_score,
+        item.total_score, JSON.stringify(item), now, now]);
+      if (result.changes === 1) inserted += 1;
+      else updated += 1;
+    }
+    const status = (payload.errors || []).length ? "partial" : "success";
+    await mysqlRun(`UPDATE info_collection_runs SET finished_at=?, status=?, source_count=?, fetched_count=?, inserted_count=?,
+      updated_count=?, error_count=?, errors_json=? WHERE id=?`,
+    [now, status, (payload.sources || []).length, (payload.items || []).length, inserted, updated,
+      (payload.errors || []).length, JSON.stringify(payload.errors || []), run.lastID]);
+    let translation = { translated: 0, failed: 0, pending: 0 };
+    try {
+      translation = await translatePendingInfoRadarItems({ limit: Math.max(20, (payload.items || []).length + 5) });
+    } catch (error) {
+      translation = { translated: 0, failed: 0, pending: (payload.items || []).length, error: error.message };
+    }
+    return { runId: run.lastID, status, fetched: (payload.items || []).length, inserted, updated, translation, errors: payload.errors || [] };
+  } catch (error) {
+    await mysqlRun("UPDATE info_collection_runs SET finished_at=?, status='failed', error_count=1, errors_json=? WHERE id=?",
+      [mysqlDateTime(new Date()), JSON.stringify([{ error: error.message }]), run.lastID]);
+    throw error;
+  }
+}
+
+async function translatePendingInfoRadarItems({ limit = 40 } = {}) {
+  await ensureInfoRadarSchema();
+  if (!process.env.OPENAI_API_KEY) {
+    throw new Error("OPENAI_API_KEY is not configured for DeepSeek translation.");
+  }
+  const rows = await mysqlAll(`SELECT id, title, summary FROM info_items
+    WHERE (title_zh IS NULL OR title_zh = '') AND language <> 'zh'
+    ORDER BY COALESCE(published_at, collected_at) DESC LIMIT ?`, [Math.max(1, Math.min(100, limit))]);
+  if (!rows.length) return { translated: 0, failed: 0, pending: 0, model: infoRadarTranslationModel() };
+  let translated = 0;
+  let failed = 0;
+  for (let index = 0; index < rows.length; index += 10) {
+    const batch = rows.slice(index, index + 10);
+    try {
+      const translations = await callInfoRadarTranslationModel(batch);
+      const byId = new Map(translations.map((item) => [Number(item.id), item]));
+      for (const row of batch) {
+        const item = byId.get(Number(row.id));
+        if (!item?.titleZh) {
+          failed += 1;
+          await mysqlRun("UPDATE info_items SET translation_status='failed', translation_error=?, updated_at=? WHERE id=?",
+            ["Model response did not contain a Chinese title.", mysqlDateTime(new Date()), row.id]);
+          continue;
+        }
+        await mysqlRun(`UPDATE info_items SET title_zh=?, summary_zh=?, translation_status='success', translation_model=?,
+          translation_error=NULL, updated_at=? WHERE id=?`,
+        [String(item.titleZh).slice(0, 1024), String(item.summaryZh || "").slice(0, 12000), infoRadarTranslationModel(), mysqlDateTime(new Date()), row.id]);
+        translated += 1;
+      }
+    } catch (error) {
+      failed += batch.length;
+      for (const row of batch) {
+        await mysqlRun("UPDATE info_items SET translation_status='failed', translation_error=?, updated_at=? WHERE id=?",
+          [String(error.message).slice(0, 1000), mysqlDateTime(new Date()), row.id]);
+      }
+    }
+  }
+  const pending = await mysqlGet("SELECT COUNT(*) AS total FROM info_items WHERE (title_zh IS NULL OR title_zh='') AND language <> 'zh'");
+  return { translated, failed, pending: Number(pending?.total || 0), model: infoRadarTranslationModel() };
+}
+
+function infoRadarTranslationModel() {
+  return process.env.INFO_RADAR_TRANSLATION_MODEL
+    || process.env.DEEPSEEK_V4_FLASH_MODEL
+    || process.env.SCREENSHOT_STOCK_MODEL
+    || "deepseek-v4-flash";
+}
+
+async function callInfoRadarTranslationModel(rows) {
+  const baseUrl = (process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.deepseek.com").replace(/\/$/, "");
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: JSON.stringify({
+      model: infoRadarTranslationModel(),
+      temperature: 0.05,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content: "你是科技产业情报翻译员。只做忠实中文翻译，不增加事实、不做投资判断、不改变公司名、产品名、数字、日期和技术缩写。返回严格JSON。"
+        },
+        {
+          role: "user",
+          content: `把以下科技资讯翻译成简体中文。标题准确自然；摘要保持原意并控制在180个汉字内。返回 {"translations":[{"id":1,"titleZh":"","summaryZh":""}]}。输入：${JSON.stringify(rows)}`
+        }
+      ]
+    })
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`DeepSeek translation ${response.status}: ${text.slice(0, 400)}`);
+  const payload = JSON.parse(text);
+  const content = String(payload.choices?.[0]?.message?.content || "{}").replace(/^```(?:json)?\s*|\s*```$/g, "");
+  const parsed = JSON.parse(content);
+  return Array.isArray(parsed.translations) ? parsed.translations : [];
+}
+
+async function listInfoRadarItems(params) {
+  await ensureInfoRadarSchema();
+  const page = Math.max(1, Number(params.get("page") || 1));
+  const pageSize = Math.max(10, Math.min(100, Number(params.get("pageSize") || 25)));
+  const where = [];
+  const values = [];
+  const search = String(params.get("search") || "").trim();
+  const tier = String(params.get("tier") || "").trim().toUpperCase();
+  const category = String(params.get("category") || "").trim();
+  const region = String(params.get("region") || "").trim();
+  const date = String(params.get("date") || "").trim();
+  if (search) {
+    where.push("(i.title LIKE ? OR i.title_zh LIKE ? OR i.summary LIKE ? OR i.summary_zh LIKE ? OR i.themes_json LIKE ? OR s.name LIKE ?)");
+    values.push(...Array(6).fill(`%${search}%`));
+  }
+  if (/^[A-D]$/.test(tier)) { where.push("s.tier = ?"); values.push(tier); }
+  if (category) { where.push("s.category = ?"); values.push(category); }
+  if (region) { where.push("s.region = ?"); values.push(region); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) { where.push("DATE(COALESCE(i.published_at, i.collected_at)) = ?"); values.push(date); }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const count = await mysqlGet(`SELECT COUNT(*) AS total FROM info_items i JOIN info_sources s ON s.id=i.source_id ${clause}`, values);
+  const rows = await mysqlAll(`SELECT i.id, i.title, i.title_zh AS titleZh, i.url, i.summary, i.summary_zh AS summaryZh,
+    i.translation_status AS translationStatus, i.translation_model AS translationModel,
+    i.published_at AS publishedAt, i.collected_at AS collectedAt,
+    i.themes_json AS themesJson, i.reliability_score AS reliabilityScore, i.relevance_score AS relevanceScore,
+    i.impact_score AS impactScore, i.total_score AS totalScore, i.verification_status AS verificationStatus,
+    s.source_key AS sourceKey, s.name AS sourceName, s.tier, s.category, s.region
+    FROM info_items i JOIN info_sources s ON s.id=i.source_id ${clause}
+    ORDER BY COALESCE(i.published_at, i.collected_at) DESC, i.total_score DESC LIMIT ? OFFSET ?`,
+  [...values, pageSize, (page - 1) * pageSize]);
+  return { page, pageSize, total: Number(count?.total || 0), items: rows.map(normalizeInfoRadarRow) };
+}
+
+async function getInfoRadarItem(id) {
+  await ensureInfoRadarSchema();
+  const row = await mysqlGet(`SELECT i.*, s.source_key, s.name AS source_name, s.tier, s.category, s.region,
+    s.homepage_url FROM info_items i JOIN info_sources s ON s.id=i.source_id WHERE i.id=?`, [id]);
+  if (!row) return null;
+  return normalizeInfoRadarRow({
+    id: row.id, title: row.title, titleZh: row.title_zh, url: row.url, summary: row.summary, summaryZh: row.summary_zh,
+    translationStatus: row.translation_status, translationModel: row.translation_model, translationError: row.translation_error,
+    publishedAt: row.published_at,
+    collectedAt: row.collected_at, themesJson: row.themes_json, reliabilityScore: row.reliability_score,
+    relevanceScore: row.relevance_score, impactScore: row.impact_score, totalScore: row.total_score,
+    verificationStatus: row.verification_status, sourceKey: row.source_key, sourceName: row.source_name,
+    tier: row.tier, category: row.category, region: row.region, homepageUrl: row.homepage_url
+  });
+}
+
+async function getInfoRadarMetrics() {
+  await ensureInfoRadarSchema();
+  const totals = await mysqlGet(`SELECT COUNT(*) AS total,
+    SUM(DATE(COALESCE(published_at, collected_at)) = CURRENT_DATE()) AS today,
+    SUM(total_score >= 75) AS highSignal,
+    SUM(translation_status='success') AS translated,
+    SUM(language <> 'zh' AND (title_zh IS NULL OR title_zh='')) AS pendingTranslation,
+    ROUND(AVG(total_score), 1) AS averageScore FROM info_items`);
+  const sources = await mysqlGet(`SELECT COUNT(*) AS totalSources, SUM(enabled=1 AND last_error IS NULL) AS healthySources,
+    SUM(tier IN ('S','A')) AS primarySources FROM info_sources`);
+  const run = await mysqlGet(`SELECT id, started_at AS startedAt, finished_at AS finishedAt, status, fetched_count AS fetched,
+    inserted_count AS inserted, error_count AS errors FROM info_collection_runs ORDER BY id DESC LIMIT 1`);
+  return { ...totals, ...sources, latestRun: run || null };
+}
+
+function normalizeInfoRadarRow(row) {
+  let themes = [];
+  try { themes = JSON.parse(row.themesJson || "[]"); } catch { themes = []; }
+  return { ...row, themes, themesJson: undefined };
 }
 
 let stockPoolReadyPromise = null;

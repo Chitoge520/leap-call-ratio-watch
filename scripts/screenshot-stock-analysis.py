@@ -11,6 +11,8 @@ from pathlib import Path
 
 import tushare as ts
 
+from serenity_skill import get_serenity_bottleneck_prompt
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -67,11 +69,12 @@ def main():
         basics_by_code = {row.get("ts_code"): row for row in basics}
         daily_by_code = {row.get("ts_code"): row for row in fetch_daily(client, trade_date, [item["tsCode"] for item in entries])}
         daily_basic_by_code = {row.get("ts_code"): row for row in fetch_daily_basic(client, trade_date, [item["tsCode"] for item in entries])}
+        ths_profiles = fetch_ths_profiles(client, [item["tsCode"] for item in entries])
         stocks = []
         for entry in entries:
             code = entry["tsCode"]
             bars = fetch_kline(client, code, 120)
-            stocks.append(build_stock(entry, basics_by_code.get(code, {}), daily_by_code.get(code, {}), daily_basic_by_code.get(code, {}), bars))
+            stocks.append(build_stock(entry, basics_by_code.get(code, {}), daily_by_code.get(code, {}), daily_basic_by_code.get(code, {}), bars, ths_profiles.get(code, {})))
         result = build_result(stocks, trade_date, "tushare")
         result = enrich_with_deepseek(result, raw_text)
     except Exception as exc:
@@ -211,6 +214,101 @@ def fetch_daily_basic(client, trade_date, codes):
     return [row for row in rows if row.get("ts_code") in code_set]
 
 
+def fetch_ths_profiles(client, codes):
+    if os.getenv("SCREENSHOT_USE_THS", "1") == "0":
+        return {}
+    code_set = {code for code in codes if is_ts_code(str(code))}
+    profiles = {code: {"themes": [], "industries": []} for code in code_set}
+    if not code_set:
+        return profiles
+    index_meta = fetch_ths_index_meta(client)
+    for code in code_set:
+        rows = []
+        for params in ({"con_code": code, "is_new": "Y"}, {"con_code": code}):
+            try:
+                rows = client.query("ths_member", params, "ts_code,name,con_code,con_name,is_new")
+                if rows:
+                    break
+            except Exception:
+                rows = []
+        for row in rows:
+            index_code = str(row.get("ts_code") or "").strip()
+            name = clean_ths_name(row.get("name") or index_meta.get(index_code, {}).get("name") or "")
+            if not index_code or not name:
+                continue
+            index_type = str(index_meta.get(index_code, {}).get("type") or "").upper()
+            bucket = "industries" if index_type == "I" else "themes"
+            if name not in profiles[code][bucket]:
+                profiles[code][bucket].append(name)
+    return profiles
+
+
+def fetch_ths_index_meta(client):
+    meta = {}
+    for index_type in ("N", "I"):
+        try:
+            rows = client.query("ths_index", {"exchange": "A", "type": index_type}, "ts_code,name,type,exchange,count,list_date")
+        except Exception:
+            try:
+                rows = client.query("ths_index", {"type": index_type}, "ts_code,name,type,exchange,count,list_date")
+            except Exception:
+                rows = []
+        for row in rows:
+            code = str(row.get("ts_code") or "").strip()
+            if code and code not in meta:
+                meta[code] = {"name": clean_ths_name(row.get("name") or ""), "type": str(row.get("type") or index_type).upper()}
+    return meta
+
+
+def clean_ths_name(value):
+    name = str(value or "").strip()
+    for suffix in ("概念股", "概念", "板块", "同花顺"):
+        if name.endswith(suffix) and len(name) > len(suffix) + 1:
+            name = name[: -len(suffix)]
+    return name.strip()
+
+
+def pick_ths_values(values, limit=3, context="", kind="theme"):
+    scored = []
+    blocked_keywords = [
+        "融资融券", "深股通", "沪股通", "标普道琼斯", "富时罗素", "MSCI", "转融券",
+        "上证", "中证", "沪深300", "创业板综", "深证成指", "A股"
+    ]
+    seen = set()
+    for index, value in enumerate(values or []):
+        name = clean_ths_name(value)
+        if not name or any(keyword in name for keyword in blocked_keywords) or name in seen:
+            continue
+        seen.add(name)
+        scored.append((score_ths_value(name, context, kind, index), name))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [name for _, name in scored[:limit]]
+
+
+def score_ths_value(name, context="", kind="theme", index=0):
+    text = str(context or "")
+    score = max(0, 40 - index)
+    if name and name in text:
+        score += 80
+    if kind == "sector":
+        broad_words = ("综合", "其他", "行业", "概念", "A股")
+        if any(word in name for word in broad_words):
+            score -= 12
+        if "Ⅱ" in name:
+            score += 8
+        if "Ⅲ" in name:
+            score += 18
+        score += min(len(name), 12)
+    else:
+        hot_words = ("芯片", "半导体", "机器人", "算力", "液冷", "数据中心", "锂电", "储能", "新能源汽车", "低空", "军工", "稀土", "光伏", "氟化工", "AI", "5G")
+        if any(word in name for word in hot_words):
+            score += 8
+        if name.endswith(("成份股", "指数")):
+            score -= 40
+        score += max(0, 12 - len(name))
+    return score
+
+
 def fetch_kline(client, ts_code, days):
     end_date = datetime.now().strftime("%Y%m%d")
     start_date = (datetime.now() - timedelta(days=days * 3)).strftime("%Y%m%d")
@@ -218,18 +316,28 @@ def fetch_kline(client, ts_code, days):
     return sorted(rows, key=lambda row: str(row.get("trade_date") or ""))[-days:]
 
 
-def build_stock(entry, basic, daily, daily_basic, bars):
+def build_stock(entry, basic, daily, daily_basic, bars, ths_profile=None):
     name = str(basic.get("name") or entry.get("name") or "")
     industry = str(basic.get("industry") or "")
-    theme = classify_theme(" ".join([name, industry, entry.get("sourceLine", "")]))
+    ths_profile = ths_profile or {}
+    context = " ".join([name, industry, entry.get("sourceLine", "")])
+    ths_themes = pick_ths_values(ths_profile.get("themes") or [], 4, context, "theme")
+    ths_industries = pick_ths_values(ths_profile.get("industries") or [], 3, context, "sector")
+    fallback_theme = classify_theme(" ".join([name, industry, entry.get("sourceLine", "")]))
+    theme = " / ".join(ths_themes[:3]) if ths_themes else fallback_theme
+    sector = " / ".join(ths_industries[:3]) if ths_industries else (industry or "待确认")
     trend = build_trend(bars)
-    chain = CHAIN_RULES.get(theme, ("上游：原材料、核心零部件、技术/渠道资源", "中游：公司所处细分制造或服务环节", "下游：终端客户、行业应用和资本开支周期"))
+    chain = CHAIN_RULES.get(fallback_theme, ("上游：原材料、核心零部件、技术/渠道资源", "中游：公司所处细分制造或服务环节", "下游：终端客户、行业应用和资本开支周期"))
     speculation = build_speculation(theme, trend, daily_basic)
     return {
         "tsCode": entry["tsCode"],
         "name": name or entry["tsCode"],
         "theme": theme,
-        "sector": industry or "待确认",
+        "sector": sector,
+        "thsConcepts": ths_themes,
+        "thsIndustries": ths_industries,
+        "themeSource": "tushare.ths_member" if ths_themes else "local_rule",
+        "sectorSource": "tushare.ths_member" if ths_industries else "tushare.stock_basic",
         "market": basic.get("market") or "",
         "area": basic.get("area") or "",
         "chain": {"upstream": chain[0], "midstream": chain[1], "downstream": chain[2]},
@@ -359,7 +467,8 @@ def enrich_with_deepseek(result, raw_text):
             "content": (
                 "你是A股产业链拆解助手。只基于输入中已经由Tushare和本地规则确定的题材、板块、行业、走势和基础数据，"
                 "补充上下游产业链拆解。严禁改变题材、板块、炒作逻辑、走势判断、基础数据或股票名单。"
-                "不要编造新闻来源或未给出的公告。返回严格JSON，中文内容，不能包含Markdown。"
+                "不要编造新闻来源或未给出的公告。返回严格JSON，中文内容，不能包含Markdown。\n"
+                + get_serenity_bottleneck_prompt()
             ),
         },
         {
@@ -391,6 +500,10 @@ def compact_stock_for_ai(stock):
         "name": stock.get("name"),
         "theme": stock.get("theme"),
         "sector": stock.get("sector"),
+        "thsConcepts": stock.get("thsConcepts"),
+        "thsIndustries": stock.get("thsIndustries"),
+        "themeSource": stock.get("themeSource"),
+        "sectorSource": stock.get("sectorSource"),
         "chain": chain,
         "speculationLogic": stock.get("speculationLogic"),
         "trend": trend,

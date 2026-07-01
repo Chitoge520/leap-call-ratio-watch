@@ -2,9 +2,12 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSy
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ensureResearchSchema,
+  getResearchPool,
   getLatestResearchSelection,
   listResearchReports
 } from "./research-core.mjs";
+import { getSerenityBottleneckPrompt } from "./serenity-skill.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]$/, "");
 const DATA_DIR = path.join(root, "data");
@@ -67,12 +70,455 @@ export async function buildResearchBrief() {
     alert: buildMarketPulse(themes, topCandidates),
     themes,
     hotReports,
+    reportAcquisition: buildReportAcquisition(reports),
     marketStructure: buildMarketStructure(themes, topCandidates),
     chainSections: buildChainSections(topCandidates),
     topCandidates
   };
   persistJson("latest-research-brief.json", brief);
   return brief;
+}
+
+export async function generateAiResearchBrief({ triggerType = "manual", windowDays = 7 } = {}) {
+  const generatedAt = new Date();
+  const fallbackBrief = await buildResearchBrief();
+  const model = researchBriefModel();
+  try {
+    const context = await buildAiBriefContext({ windowDays, fallbackBrief });
+    const aiBrief = await callResearchBriefModel(context, { model, windowDays });
+    const brief = normalizeAiBrief(aiBrief, { context, fallbackBrief, model, generatedAt, triggerType, windowDays });
+    const stored = await saveResearchBriefRecord({
+      brief,
+      generatedAt,
+      triggerType,
+      model,
+      status: "success",
+      errorMessage: ""
+    });
+    return { brief: { ...brief, historyId: stored.id }, record: stored };
+  } catch (error) {
+    const failedBrief = normalizeAiBrief(null, {
+      context: null,
+      fallbackBrief,
+      model,
+      generatedAt,
+      triggerType,
+      windowDays,
+      errorMessage: error.message
+    });
+    const stored = await saveResearchBriefRecord({
+      brief: failedBrief,
+      generatedAt,
+      triggerType,
+      model,
+      status: "failed",
+      errorMessage: error.message
+    });
+    error.record = stored;
+    error.brief = failedBrief;
+    throw error;
+  }
+}
+
+export async function getLatestStoredResearchBrief() {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const [rows] = await pool.query(
+      `SELECT * FROM research_briefs
+       WHERE status = 'success'
+       ORDER BY generated_at DESC, id DESC
+       LIMIT 1`
+    );
+    if (!rows.length) return null;
+    return normalizeResearchBriefRecord(rows[0], { includeBrief: true });
+  } finally {
+    await pool.end();
+  }
+}
+
+export async function listResearchBriefHistory({ date = todayBriefDate() } = {}) {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const [rows] = await pool.query(
+      `SELECT id, brief_date, generated_at, trigger_type, model, status, title, core_summary,
+              report_count, theme_count, stock_count, time_window, error_message, created_at, updated_at
+       FROM research_briefs
+       WHERE brief_date = ?
+       ORDER BY generated_at DESC, id DESC`,
+      [date]
+    );
+    return { date, records: rows.map((row) => normalizeResearchBriefRecord(row)) };
+  } finally {
+    await pool.end();
+  }
+}
+
+export async function getResearchBriefHistoryRecord(id) {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const [rows] = await pool.query("SELECT * FROM research_briefs WHERE id = ? LIMIT 1", [id]);
+    if (!rows.length) return null;
+    return normalizeResearchBriefRecord(rows[0], { includeBrief: true });
+  } finally {
+    await pool.end();
+  }
+}
+
+export async function deleteResearchBriefHistoryRecord(id) {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const [result] = await pool.execute("DELETE FROM research_briefs WHERE id = ?", [id]);
+    return { ok: true, id: Number(id), deleted: result.affectedRows || 0 };
+  } finally {
+    await pool.end();
+  }
+}
+
+async function buildAiBriefContext({ windowDays = 7, fallbackBrief = null } = {}) {
+  const [selectionPayload, reportsPayload, reportTexts] = await Promise.all([
+    safeLatestSelection(),
+    safeListReports(),
+    listRecentReportTextSnippets()
+  ]);
+  const selection = selectionPayload?.selection || selectionPayload || {};
+  const reports = Array.isArray(reportsPayload?.reports) ? reportsPayload.reports : [];
+  const candidates = Array.isArray(selection.candidates) ? selection.candidates.slice(0, 60) : [];
+  const themes = Array.isArray(selection?.summary?.topThemes)
+    ? selection.summary.topThemes
+    : Array.isArray(selection.themes)
+      ? selection.themes
+      : [];
+  return {
+    windowDays,
+    generatedAt: new Date().toISOString(),
+    dataPolicy: {
+      localTruth: "股票、题材、板块、候选股排序以本地研报库、Tushare、同花顺题材和行情数据为准。",
+      externalSupplement: "允许使用模型已知公开资料补充产业链解释，但必须标注为外部补充，不能覆盖本地数据。"
+    },
+    selection: {
+      generatedAt: selection.generatedAt || "",
+      model: selection.model || "",
+      aiStatus: selection.aiStatus || {},
+      summary: selection.summary || {},
+      themes: themes.slice(0, 12),
+      candidates: candidates.map((item) => ({
+        name: item.name,
+        tsCode: item.tsCode,
+        theme: item.theme,
+        industry: item.industry,
+        chainSegment: item.chainSegment,
+        priceLogic: item.priceLogic,
+        barrierReason: item.barrierReason,
+        totalScore: item.totalScore,
+        evidenceCount: item.evidenceCount,
+        evidence: Array.isArray(item.evidence) ? item.evidence.slice(0, 3) : []
+      }))
+    },
+    reports: reports.slice(0, 80).map((report) => ({
+      id: report.id,
+      title: report.title || report.fileName,
+      broker: report.broker || "",
+      reportDate: formatDate(report.reportDate || report.uploadedAt),
+      status: report.status,
+      textChars: report.textChars
+    })),
+    snippets: reportTexts,
+    fallbackBrief
+  };
+}
+
+async function listRecentReportTextSnippets({ limit = 60 } = {}) {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const [rows] = await pool.query(
+      `SELECT id, title, file_name AS fileName, broker, report_date AS reportDate,
+              uploaded_at AS uploadedAt, text_path AS textPath, text_chars AS textChars
+       FROM research_reports
+       WHERE status = 'parsed'
+       ORDER BY uploaded_at DESC
+       LIMIT ?`,
+      [limit]
+    );
+    return rows.map((row) => {
+      const text = row.textPath && existsSync(row.textPath) ? readFileSync(row.textPath, "utf8") : "";
+      return {
+        id: row.id,
+        title: row.title || row.fileName,
+        broker: row.broker || "",
+        reportDate: formatDate(row.reportDate || row.uploadedAt),
+        snippets: buildBriefSnippets(text).slice(0, 6)
+      };
+    }).filter((row) => row.snippets.length);
+  } finally {
+    await pool.end();
+  }
+}
+
+function buildBriefSnippets(text) {
+  const trigger = /涨价|提价|供需|订单|产能|客户|认证|壁垒|景气|需求|库存|国产替代|AI|算力|服务器|PCB|CCL|CPO|MLCC|半导体|材料|液冷|光模块|机器人|龙头|份额|利润|毛利|扩产|紧缺|缺口/i;
+  return String(text || "")
+    .replace(/\s+/g, " ")
+    .split(/[。！？；\n]/)
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 24 && item.length <= 420 && trigger.test(item))
+    .slice(0, 30);
+}
+
+async function callResearchBriefModel(context, { model, windowDays }) {
+  if (!process.env.OPENAI_API_KEY) {
+    throw new Error("OPENAI_API_KEY 未配置，无法调用 DeepSeek 生成 AI 主线内参。");
+  }
+  const baseUrl = (process.env.DEEPSEEK_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.deepseek.com").replace(/\/$/, "");
+  const schema = {
+    title: "绝参小作文内参",
+    timeWindow: `近${windowDays}日`,
+    coreSummary: "一句话核心摘要",
+    marketPulse: { title: "盘面", body: "盘面和情绪摘要" },
+    metrics: [{ label: "研报", value: "0", note: "" }],
+    mainThemes: [{
+      title: "主线名称",
+      summary: "主线逻辑",
+      tone: "orange",
+      evidenceCards: [{
+        title: "证据卡标题",
+        body: "证据和推演",
+        stars: 3,
+        sourceType: "research",
+        reportIds: [1],
+        stocks: [{ name: "公司", tsCode: "000000.SZ" }],
+        tags: ["上游", "涨价"]
+      }]
+    }],
+    trackingDirections: [{ title: "追踪方向", chain: ["上游", "中游", "下游"], body: "后续验证点" }],
+    quickScans: [{ title: "更多赛道", body: "简要逻辑", tags: ["外部补充"] }],
+    resonance: [{ title: "观点共振", body: "多篇研报共同指向", reportIds: [1] }],
+    sources: [{ type: "research", id: 1, title: "研报标题" }],
+    externalSupplements: [{ title: "外部补充", body: "模型公开知识补充，不能覆盖本地数据" }]
+  };
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${process.env.OPENAI_API_KEY}`
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.18,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content: `你是A股研报主线内参编辑。必须返回严格JSON，不要Markdown。股票、题材、板块、候选股只能使用输入中的本地数据；允许把公开行业常识写入externalSupplements，但必须明确标注，不能替代研报证据。\n${getSerenityBottleneckPrompt()}`
+        },
+        {
+          role: "user",
+          content: `请按这个JSON形状生成类似“绝参小作文内参”的结构化内容：${JSON.stringify(schema)}\n\n可用数据：${JSON.stringify(context).slice(0, 110000)}`
+        }
+      ]
+    })
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`AI API ${response.status}: ${text.slice(0, 300)}`);
+  const json = JSON.parse(text);
+  return parseJsonObject(json.choices?.[0]?.message?.content || "{}");
+}
+
+function normalizeAiBrief(aiBrief, { context, fallbackBrief, model, generatedAt, triggerType, windowDays, errorMessage = "" }) {
+  const fallback = fallbackBrief || {};
+  const mainThemes = Array.isArray(aiBrief?.mainThemes) ? aiBrief.mainThemes : [];
+  const topCandidates = Array.isArray(context?.selection?.candidates)
+    ? context.selection.candidates.slice(0, 16).map(normalizeCandidate)
+    : Array.isArray(fallback.topCandidates) ? fallback.topCandidates : [];
+  const reportIds = collectBriefSourceReportIds(aiBrief, context);
+  return {
+    generatedAt: generatedAt.toISOString(),
+    source: errorMessage ? "ai-brief-failed-fallback" : "ai-research-brief",
+    title: aiBrief?.title || "绝参小作文内参",
+    timeWindow: aiBrief?.timeWindow || `近${windowDays}日`,
+    triggerType,
+    model,
+    status: errorMessage ? "failed" : "success",
+    errorMessage,
+    coreSummary: aiBrief?.coreSummary || fallback.alert || "等待 AI 主线内参生成。",
+    marketPulse: aiBrief?.marketPulse || null,
+    mainThemes,
+    trackingDirections: Array.isArray(aiBrief?.trackingDirections) ? aiBrief.trackingDirections : [],
+    quickScans: Array.isArray(aiBrief?.quickScans) ? aiBrief.quickScans : [],
+    resonance: Array.isArray(aiBrief?.resonance) ? aiBrief.resonance : [],
+    sources: Array.isArray(aiBrief?.sources) ? aiBrief.sources : [],
+    externalSupplements: Array.isArray(aiBrief?.externalSupplements) ? aiBrief.externalSupplements : [],
+    sourceReportIds: reportIds,
+    metrics: Array.isArray(aiBrief?.metrics) && aiBrief.metrics.length ? aiBrief.metrics : [
+      { label: "研报", value: String(context?.reports?.length || fallback.hotReports?.length || 0), note: "已入库" },
+      { label: "主线", value: String(mainThemes.length || fallback.themes?.length || 0), note: "AI/规则聚合" },
+      { label: "个股", value: String(topCandidates.length || 0), note: "候选池" },
+      { label: "窗口", value: `近${windowDays}日`, note: model }
+    ],
+    alert: aiBrief?.coreSummary || fallback.alert || "",
+    themes: fallback.themes || [],
+    hotReports: fallback.hotReports || [],
+    reportAcquisition: fallback.reportAcquisition || {},
+    marketStructure: fallback.marketStructure || [],
+    chainSections: fallback.chainSections || [],
+    topCandidates
+  };
+}
+
+async function saveResearchBriefRecord({ brief, generatedAt, triggerType, model, status, errorMessage }) {
+  const pool = await getResearchPool();
+  try {
+    await ensureResearchSchema(pool);
+    const metrics = extractBriefCounts(brief);
+    const [result] = await pool.query(
+      `INSERT INTO research_briefs
+        (brief_date, generated_at, trigger_type, model, status, title, core_summary,
+         report_count, theme_count, stock_count, time_window, brief_json,
+         source_report_ids, error_message, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        todayBriefDate(generatedAt),
+        mysqlDateTime(generatedAt),
+        triggerType,
+        model,
+        status,
+        brief.title || "绝参小作文内参",
+        brief.coreSummary || brief.alert || "",
+        metrics.reportCount,
+        metrics.themeCount,
+        metrics.stockCount,
+        brief.timeWindow || "",
+        JSON.stringify(brief),
+        JSON.stringify(brief.sourceReportIds || []),
+        errorMessage || "",
+        mysqlDateTime(generatedAt),
+        mysqlDateTime(new Date())
+      ]
+    );
+    return { id: result.insertId, ...normalizeResearchBriefRecord({ id: result.insertId, ...briefRecordFromBrief(brief, generatedAt, triggerType, model, status, errorMessage, metrics) }) };
+  } finally {
+    await pool.end();
+  }
+}
+
+function briefRecordFromBrief(brief, generatedAt, triggerType, model, status, errorMessage, metrics) {
+  return {
+    brief_date: todayBriefDate(generatedAt),
+    generated_at: mysqlDateTime(generatedAt),
+    trigger_type: triggerType,
+    model,
+    status,
+    title: brief.title || "绝参小作文内参",
+    core_summary: brief.coreSummary || brief.alert || "",
+    report_count: metrics.reportCount,
+    theme_count: metrics.themeCount,
+    stock_count: metrics.stockCount,
+    time_window: brief.timeWindow || "",
+    error_message: errorMessage || "",
+    created_at: mysqlDateTime(generatedAt),
+    updated_at: mysqlDateTime(new Date())
+  };
+}
+
+function normalizeResearchBriefRecord(row, { includeBrief = false } = {}) {
+  const record = {
+    id: Number(row.id),
+    briefDate: formatDate(row.brief_date),
+    generatedAt: normalizeDateTime(row.generated_at),
+    triggerType: row.trigger_type || "",
+    model: row.model || "",
+    status: row.status || "",
+    title: row.title || "",
+    coreSummary: row.core_summary || "",
+    reportCount: Number(row.report_count || 0),
+    themeCount: Number(row.theme_count || 0),
+    stockCount: Number(row.stock_count || 0),
+    timeWindow: row.time_window || "",
+    errorMessage: row.error_message || "",
+    createdAt: normalizeDateTime(row.created_at),
+    updatedAt: normalizeDateTime(row.updated_at)
+  };
+  if (includeBrief) {
+    record.brief = parseJsonObject(row.brief_json || "{}");
+    if (record.brief && typeof record.brief === "object") record.brief.historyId = record.id;
+    record.sourceReportIds = parseJsonObject(row.source_report_ids || "[]");
+  }
+  return record;
+}
+
+function extractBriefCounts(brief = {}) {
+  return {
+    reportCount: Array.isArray(brief.sourceReportIds) ? brief.sourceReportIds.length : Array.isArray(brief.hotReports) ? brief.hotReports.length : 0,
+    themeCount: Array.isArray(brief.mainThemes) && brief.mainThemes.length ? brief.mainThemes.length : Array.isArray(brief.themes) ? brief.themes.length : 0,
+    stockCount: Array.isArray(brief.topCandidates) ? brief.topCandidates.length : 0
+  };
+}
+
+function collectBriefSourceReportIds(aiBrief, context) {
+  const ids = new Set();
+  const scan = (value) => {
+    if (!value) return;
+    if (Array.isArray(value)) {
+      value.forEach(scan);
+      return;
+    }
+    if (typeof value !== "object") return;
+    if (value.id && (value.type === "research" || value.title)) ids.add(Number(value.id));
+    if (Array.isArray(value.reportIds)) value.reportIds.forEach((id) => ids.add(Number(id)));
+    Object.values(value).forEach(scan);
+  };
+  scan(aiBrief);
+  if (!ids.size && Array.isArray(context?.reports)) {
+    context.reports.slice(0, 20).forEach((report) => ids.add(Number(report.id)));
+  }
+  return Array.from(ids).filter((id) => Number.isFinite(id));
+}
+
+function parseJsonObject(text) {
+  if (typeof text === "object" && text) return text;
+  try {
+    return JSON.parse(String(text || "{}"));
+  } catch {
+    const match = String(text || "").match(/\{[\s\S]*\}/);
+    return match ? JSON.parse(match[0]) : {};
+  }
+}
+
+function researchBriefModel() {
+  return process.env.RESEARCH_BRIEF_MODEL
+    || process.env.DEEPSEEK_V4_PRO_MODEL
+    || process.env.DEEPSEEK_PRO_MODEL
+    || process.env.RESEARCH_ANALYSIS_MODEL
+    || process.env.OPENAI_MODEL
+    || "deepseek-chat";
+}
+
+function mysqlDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 19).replace("T", " ");
+}
+
+function todayBriefDate(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: process.env.RESEARCH_BRIEF_TIMEZONE || "Asia/Hong_Kong",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(date);
+}
+
+function normalizeDateTime(value) {
+  if (!value) return "";
+  if (value instanceof Date) return value.toISOString();
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString();
 }
 
 export async function buildStockReview(codes = []) {
@@ -216,6 +662,54 @@ function buildHotReports(reports) {
       status: report.status,
       fileName: report.fileName
     }));
+}
+
+function buildReportAcquisition(reports) {
+  const parsed = reports.filter((report) => report.status === "parsed" || report.status === "duplicate").length;
+  const failed = reports.filter((report) => String(report.status || "").includes("failed")).length;
+  return {
+    title: "研报获取中枢",
+    summary: "主线内参的核心不是让 AI 猜，而是稳定拿到行业研报 PDF，抽文本入库，再做主题、产业链、公司证据聚合。",
+    statusCards: [
+      { label: "已入库研报", value: String(reports.length || 0), note: "本地 research_reports 表" },
+      { label: "可解析", value: String(parsed), note: "PDF 文本可抽取" },
+      { label: "解析异常", value: String(failed), note: "扫描版/加密/空文本" },
+      { label: "采集方式", value: "Python HTTP", note: "搜索、下载、入库自动执行" }
+    ],
+    channels: [
+      {
+        name: "萝卜投研 / Datayes",
+        mode: "推荐主通道",
+        capability: "行业研报搜索、热度排序、PDF下载",
+        crawler: "Python requests 直接调用研报搜索和下载接口，按时间窗口与热度筛选，保存 PDF 后写入 MySQL。",
+        limitation: "需要在服务器环境变量中配置获授权的 DATAYES_COOKIE；接口变更时更新 DATAYES_SEARCH_URL。"
+      },
+      {
+        name: "本地上传 / 目录导入",
+        mode: "稳定兜底",
+        capability: "手工上传 PDF，或把文件放入 data/research-inbox 后批量导入",
+        crawler: "无需爬虫，适合券商公众号、微信群、网页手动下载后的统一入库。",
+        limitation: "效率取决于人工收集。"
+      },
+      {
+        name: "公开网页/券商公开库",
+        mode: "可扩展",
+        capability: "抓取公开 PDF 链接、标题、日期、券商名",
+        crawler: "可以写站点适配器，但要按站点 robots、登录限制和下载权限逐个处理。",
+        limitation: "不同站点 DOM/API 差异大，不能保证一个爬虫通吃。"
+      }
+    ],
+    pipeline: [
+      "搜索关键词/行业：PCB、MLCC、CPO、液冷、半导体材料等",
+      "按热度、日期、行业研报类型筛选",
+      "爬虫拿 reportId、标题、日期、券商、PDF 下载地址",
+      "PDF 保存到 data/research-inbox/datayes-YYYYMMDD",
+      "research-import 抽文本并入库",
+      "research-selection 用规则 + DeepSeek 生成主线、涨价逻辑、壁垒和候选股",
+      "主线内参聚合成摘要、时间线、重点方向和个股证据"
+    ],
+    crawlerAnswer: "已切换为 Python HTTP 爬虫，不启动浏览器、不注入页面脚本；抓取完成后自动抽取 PDF 正文并写入 MySQL。"
+  };
 }
 
 function buildMarketPulse(themes, candidates) {
@@ -480,6 +974,7 @@ function inferBroker(fileName = "") {
 }
 
 function formatDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
   const text = String(value || "");
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
   if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;

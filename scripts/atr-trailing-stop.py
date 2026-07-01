@@ -113,16 +113,22 @@ def fetch_bars(client, ts_code, timeframe, limit):
         bars = [normalize_daily_bar(row) for row in rows]
         return sorted(bars, key=lambda row: row["datetime"])[-limit:]
 
-    return fetch_minute_bars(ts_code, timeframe, limit)
+    return fetch_minute_bars(client, ts_code, timeframe, limit)
 
 
-def fetch_minute_bars(ts_code, timeframe, limit):
+def fetch_minute_bars(client, ts_code, timeframe, limit):
     cache_path = CACHE_DIR / f"pro_bar-{ts_code.replace('.', '_')}-{timeframe}-{limit}.json"
     if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 10 * 60:
         return json.loads(cache_path.read_text(encoding="utf-8"))
     start_dt = datetime.now() - timedelta(days=90)
     try:
-        df = ts.pro_bar(ts_code=ts_code, freq=timeframe, start_date=start_dt.strftime("%Y%m%d"), end_date=datetime.now().strftime("%Y%m%d"))
+        df = ts.pro_bar(
+            api=client.pro,
+            ts_code=ts_code,
+            freq=timeframe,
+            start_date=start_dt.strftime("%Y%m%d"),
+            end_date=datetime.now().strftime("%Y%m%d"),
+        )
     except Exception as exc:
         raise RuntimeError(f"Tushare 分钟K线读取失败，可能需要更高权限或该频率不可用：{exc}") from exc
     rows = df.to_dict("records") if df is not None else []

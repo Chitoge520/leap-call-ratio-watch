@@ -1,0 +1,6 @@
+interface:
+  display_name: "Serenity 瓶颈选股"
+  short_description: "以产业链物理瓶颈、多源证据和反证条件审计股票逻辑"
+  default_prompt: "使用 $serenity-bottleneck-stock-analysis 按产业链瓶颈框架分析这只股票。"
+policy:
+  allow_implicit_invocation: true

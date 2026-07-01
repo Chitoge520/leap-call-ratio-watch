@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sqlite3 from "sqlite3";
+import { getSerenityBottleneckPrompt } from "./serenity-skill.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reportPath = path.join(root, process.env.AI_REPORT_PATH || path.join("data", "latest-report.json"));
@@ -191,7 +192,8 @@ function buildSystemPrompt() {
     return [
       "You are a rigorous equity research analyst.",
       "Use supplied Futu option-flow facts first. Unsupported facts are unknown.",
-      "Options are evidence only; final plan is for the underlying stock. Strict JSON. Chinese narrative."
+      "Options are evidence only; final plan is for the underlying stock. Strict JSON. Chinese narrative.",
+      getSerenityBottleneckPrompt()
     ].join("\n");
   }
 
@@ -201,7 +203,8 @@ function buildSystemPrompt() {
     "Use supplied Futu option-volume/OI/premium/LEAP facts first. Do not invent news, valuation, or sources.",
     "Style: Futu unusual-options feed, then committee conclusion.",
     "Options are positioning evidence only; never recommend option trades. Final plan is stock-only.",
-    "Unsupported conclusions go to unknown/missingData. Strict JSON. Chinese narrative, English keys/enums."
+    "Unsupported conclusions go to unknown/missingData. Strict JSON. Chinese narrative, English keys/enums.",
+    getSerenityBottleneckPrompt()
   ].join("\n");
 }
 

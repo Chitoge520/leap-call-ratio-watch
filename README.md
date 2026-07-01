@@ -19,7 +19,6 @@ CN_REVIEW_TRADE_DATE=
 TUSHARE_SLEEP_MS=250
 TUSHARE_RETRIES=3
 TUSHARE_RETRY_DELAY_MS=1500
-CN_REVIEW_FETCH_ALL_INDICES=0
 ```
 
 - `TUSHARE_TOKEN`：Tushare token。
@@ -27,7 +26,7 @@ CN_REVIEW_FETCH_ALL_INDICES=0
 - `CN_REVIEW_TRADE_DATE`：可选，指定交易日，格式 `YYYYMMDD`；为空时自动取最近一个 A股交易日。
 - `TUSHARE_SLEEP_MS`：每次 Tushare 请求后的等待时间，默认 250ms，用于降低触发频控的概率。
 - `TUSHARE_RETRIES` / `TUSHARE_RETRY_DELAY_MS`：Tushare 请求失败时的重试次数和退避间隔。
-- `CN_REVIEW_FETCH_ALL_INDICES=0`：低权限 token 默认只取上证指数，避免 `index_daily` 连续请求触发频控；如果权限足够可设为 `1`。
+- A股复盘默认抓取上证指数、深证成指、创业板指、科创50、沪深300、中证500、中证1000、北证50，用于判断权重、成长、小盘和北交所风格分化。
 
 当前复盘使用 `stock_basic`、`trade_cal`、`daily`、`daily_basic`、`index_daily` 等接口，适合盘后研究。策略候选仍然是正股买入/卖出计划，不输出期权交易建议。
 

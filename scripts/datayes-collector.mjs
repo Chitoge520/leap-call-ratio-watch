@@ -37,13 +37,20 @@ export async function saveDatayesPdfPayload(payload = {}) {
 export function buildDatayesCollectorScript(options = {}) {
   const keywords = normalizeKeywords(options.keywords);
   const limit = Math.max(1, Math.min(30, Number(options.limit || 8)));
+  const scrollRounds = Math.max(0, Math.min(12, Number(options.scrollRounds || 5)));
+  const crawlDelayMs = Math.max(200, Math.min(3000, Number(options.crawlDelayMs || 900)));
   const endpoint = String(options.endpoint || "http://localhost:4173/api/datayes/receive-pdf");
   const finishEndpoint = String(options.finishEndpoint || endpoint.replace(/\/receive-pdf$/, "/finish"));
   return `(() => {
-  const CONFIG = ${JSON.stringify({ keywords, limit, endpoint, finishEndpoint }, null, 2)};
+  const CONFIG = ${JSON.stringify({ keywords, limit, scrollRounds, crawlDelayMs, endpoint, finishEndpoint }, null, 2)};
   const log = (...args) => console.log("[LEAP Datayes]", ...args);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const safeText = (node) => (node && node.innerText ? node.innerText : node && node.textContent ? node.textContent : "").replace(/\\s+/g, " ").trim();
+  const encodePart = (value) => {
+    const text = String(value || "");
+    if (typeof encodeURIComponent === "function") return encodeURIComponent(text);
+    return text.replace(/[^A-Za-z0-9_.~-]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+  };
   const sanitizeName = (value) => String(value || "datayes-report")
     .replace(/[\\\\/:*?"<>|]/g, "_")
     .replace(/\\s+/g, " ")
@@ -132,6 +139,50 @@ export function buildDatayesCollectorScript(options = {}) {
       return !CONFIG.keywords.length || CONFIG.keywords.some((keyword) => haystack.includes(String(keyword).toLowerCase()));
     }).slice(0, CONFIG.limit);
   }
+  function reportContainers() {
+    const candidates = Array.from(document.querySelectorAll('[class*=list], [class*=result], [class*=report], main, section, .ant-list, .ant-table-body'));
+    return candidates
+      .filter((node) => {
+        const style = getComputedStyle(node);
+        return /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 80;
+      })
+      .slice(0, 6);
+  }
+  async function crawlVisibleResults() {
+    const containers = reportContainers();
+    let lastCount = 0;
+    for (let round = 0; round < CONFIG.scrollRounds; round += 1) {
+      const before = collectEntries().length;
+      for (const container of containers) {
+        container.scrollTop = container.scrollHeight;
+      }
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+      await sleep(CONFIG.crawlDelayMs);
+      await clickLoadMoreOnce();
+      const after = collectEntries().length;
+      log("crawl round", round + 1, "reports", after);
+      if (after >= CONFIG.limit) break;
+      if (after === lastCount && after === before) await sleep(CONFIG.crawlDelayMs);
+      lastCount = after;
+    }
+  }
+  async function clickLoadMoreOnce() {
+    const nodes = Array.from(document.querySelectorAll("button, a, span, li"));
+    const target = nodes.find((node) => {
+      const text = safeText(node);
+      if (!text || node.closest("[disabled], .disabled, [aria-disabled=true]")) return false;
+      return /加载更多|更多|下一页|下页|Next|next/i.test(text);
+    });
+    if (!target) return false;
+    try {
+      target.click();
+      await sleep(CONFIG.crawlDelayMs);
+      return true;
+    } catch (error) {
+      log("load-more click failed", error.message);
+      return false;
+    }
+  }
   async function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -141,7 +192,7 @@ export function buildDatayesCollectorScript(options = {}) {
     });
   }
   async function fetchDownloadUrl(reportId) {
-    const api = "https://gw.datayes.com/aladdin_adventure/web/externalReport/" + encodeURIComponent(reportId) + "/downloadUrl?type=download";
+    const api = "https://gw.datayes.com/aladdin_adventure/web/externalReport/" + encodePart(reportId) + "/downloadUrl?type=download";
     const response = await fetch(api, { credentials: "include" });
     if (!response.ok) throw new Error("downloadUrl failed " + response.status);
     const json = await response.json();
@@ -170,6 +221,8 @@ export function buildDatayesCollectorScript(options = {}) {
     return saveResponse.json();
   }
   async function run() {
+    log("crawler started", CONFIG);
+    await crawlVisibleResults();
     const entries = collectEntries();
     log("matched reports", entries.length, entries);
     if (!entries.length) {

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import tushare as ts
 
+from serenity_skill import get_serenity_bottleneck_prompt
+
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -118,6 +120,10 @@ def compact_stock(stock):
         "name": stock.get("name"),
         "theme": stock.get("theme"),
         "sector": stock.get("sector"),
+        "thsConcepts": stock.get("thsConcepts"),
+        "thsIndustries": stock.get("thsIndustries"),
+        "themeSource": stock.get("themeSource"),
+        "sectorSource": stock.get("sectorSource"),
         "area": stock.get("area"),
         "market": stock.get("market"),
         "speculationLogic": stock.get("speculationLogic"),
@@ -138,12 +144,16 @@ def fetch_leader_candidates(question, analysis):
     client = TushareClient(token)
     trade_date = latest_trade_date(client)
     basics = fetch_stock_basic(client)
+    basics_by_code = {str(row.get("ts_code") or ""): row for row in basics}
     daily = {row.get("ts_code"): row for row in client.query("daily", {"trade_date": trade_date}, "ts_code,trade_date,close,pct_chg,vol,amount")}
     daily_basic = {
         row.get("ts_code"): row
         for row in client.query("daily_basic", {"trade_date": trade_date}, "ts_code,turnover_rate,volume_ratio,pe_ttm,pb,total_mv,circ_mv")
     }
     targets = infer_targets(question, analysis)
+    ths_rows, ths_used = fetch_ths_target_leaders(client, targets, basics_by_code, daily, daily_basic)
+    if ths_rows:
+        return ths_rows[:30], ["tushare.ths_index", "tushare.ths_member", "tushare.daily", "tushare.daily_basic", f"trade_date:{trade_date}", f"targets:{','.join(targets)}"] + ths_used
     rows = []
     for basic in basics:
         code = str(basic.get("ts_code") or "")
@@ -174,9 +184,96 @@ def infer_targets(question, analysis):
             value = str(stock.get(field) or "")
             if value and value in question:
                 targets.append(value)
+        for field in ("thsConcepts", "thsIndustries"):
+            for value in stock.get(field) or []:
+                value = str(value or "")
+                if value and value in question:
+                    targets.append(value)
     if not targets and any(word in question for word in ["当前", "这个股票池", "这些股票"]):
         targets = [str(item.get("theme") or "") for item in (analysis.get("themes") or [])[:3]]
     return list(dict.fromkeys([target for target in targets if target]))
+
+
+def fetch_ths_target_leaders(client, targets, basics_by_code, daily, daily_basic):
+    if os.getenv("SCREENSHOT_USE_THS", "1") == "0" or not targets:
+        return [], []
+    index_rows = fetch_ths_index_rows(client)
+    matched = []
+    for target in targets:
+        target_text = str(target or "").strip()
+        if not target_text:
+            continue
+        for row in index_rows:
+            name = clean_ths_name(row.get("name") or "")
+            if is_broad_ths_name(name):
+                continue
+            if name and (name in target_text or target_text in name):
+                matched.append(row)
+    deduped = []
+    seen = set()
+    for row in matched:
+        code = str(row.get("ts_code") or "")
+        if code and code not in seen:
+            deduped.append(row)
+            seen.add(code)
+    limit = int(os.getenv("SCREENSHOT_AGENT_THS_INDEX_LIMIT", "8"))
+    rows = []
+    used = []
+    for index in deduped[:limit]:
+        index_code = str(index.get("ts_code") or "")
+        index_name = clean_ths_name(index.get("name") or "")
+        members = []
+        for params in ({"ts_code": index_code, "is_new": "Y"}, {"ts_code": index_code}):
+            try:
+                members = client.query("ths_member", params, "ts_code,name,con_code,con_name,is_new")
+                if members:
+                    break
+            except Exception:
+                members = []
+        used.append(f"{index_name}:{index_code}")
+        for member in members:
+            code = str(member.get("con_code") or "")
+            basic = basics_by_code.get(code) or {"ts_code": code, "name": member.get("con_name") or ""}
+            if not is_ts_code(code) or not is_mainland_stock_name(str(basic.get("name") or "")):
+                continue
+            row = build_leader_row(basic, daily.get(code, {}), daily_basic.get(code, {}))
+            row["theme"] = index_name
+            row["rankLogic"] = f"同花顺板块 {index_name} 成分股，按市值、成交额、涨跌幅、换手率、量比综合排序。"
+            rows.append(row)
+    rows.sort(key=lambda row: row["leaderScore"], reverse=True)
+    return rows, used
+
+
+def fetch_ths_index_rows(client):
+    rows = []
+    for index_type in ("N", "I"):
+        try:
+            part = client.query("ths_index", {"exchange": "A", "type": index_type}, "ts_code,name,type,exchange,count,list_date")
+        except Exception:
+            try:
+                part = client.query("ths_index", {"type": index_type}, "ts_code,name,type,exchange,count,list_date")
+            except Exception:
+                part = []
+        for row in part:
+            row["type"] = str(row.get("type") or index_type).upper()
+            rows.append(row)
+    return rows
+
+
+def clean_ths_name(value):
+    name = str(value or "").strip()
+    for suffix in ("概念股", "概念", "板块", "同花顺"):
+        if name.endswith(suffix) and len(name) > len(suffix) + 1:
+            name = name[: -len(suffix)]
+    return name.strip()
+
+
+def is_broad_ths_name(name):
+    blocked_keywords = [
+        "融资融券", "深股通", "沪股通", "标普道琼斯", "富时罗素", "MSCI", "转融券",
+        "上证", "中证", "沪深300", "创业板综", "深证成指", "A股"
+    ]
+    return any(keyword in str(name or "") for keyword in blocked_keywords)
 
 
 def build_leader_row(basic, daily, daily_basic):
@@ -224,7 +321,8 @@ def call_agent(base_url, api_key, model, question, context):
                 "你是TradingAgents-style A股研究委员会：基本面/产业链、技术趋势、题材情绪、风险、组合经理五个视角。"
                 "你必须只使用输入中的当前股票池和Tushare候选数据，不得编造新闻、公告、业绩或未提供的数据。"
                 "如果用户问板块/题材龙头，只能在leaderCandidates或当前股票池中比较，并说明排序逻辑。"
-                "不提供投资承诺，不建议期权交易。返回严格JSON，中文内容。"
+                "不提供投资承诺，不建议期权交易。返回严格JSON，中文内容。\n"
+                + get_serenity_bottleneck_prompt()
             ),
         },
         {
