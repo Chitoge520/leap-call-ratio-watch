@@ -121,7 +121,8 @@ select {
 .research-note-page,
 .ops-page,
 .history-page,
-.datayes-page {
+.datayes-page,
+.research-selection-page {
   display: grid;
   gap: 18px;
 }
@@ -939,6 +940,28 @@ select {
 .datayes-result {
   margin: 14px 0 0;
   line-height: 1.7;
+}
+
+.selection-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.selection-metrics .ant-card-body {
+  display: grid;
+  gap: 8px;
+}
+
+.selection-metrics span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.selection-metrics strong {
+  color: #0f172a;
+  font-size: 20px;
+  line-height: 1.25;
 }
 
 @media (max-width: 1180px) {

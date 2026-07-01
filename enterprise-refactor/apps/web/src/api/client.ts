@@ -122,6 +122,38 @@ export async function getDatayesCollectorScript(query: { keywords?: string; limi
   return unwrap<{ script: string }>(response);
 }
 
+export async function listResearchReports(limit = 100): Promise<{ reports: ResearchReportDto[] }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  const response = await fetch(`${API_BASE}/api/research-reports?${params.toString()}`, { cache: "no-store" });
+  return unwrap<{ reports: ResearchReportDto[] }>(response);
+}
+
+export async function importResearchReports(directory?: string): Promise<{ imported: number; reports: ResearchReportDto[] }> {
+  const response = await fetch(`${API_BASE}/api/research-reports/import`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(directory ? { directory } : {})
+  });
+  return unwrap<{ imported: number; reports: ResearchReportDto[] }>(response);
+}
+
+export async function uploadResearchReports(files: File[]): Promise<{ imported: number; reports: ResearchReportDto[] }> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  const response = await fetch(`${API_BASE}/api/research-reports/upload`, { method: "POST", body: form });
+  return unwrap<{ imported: number; reports: ResearchReportDto[] }>(response);
+}
+
+export async function getLatestResearchSelection(): Promise<ResearchSelectionDto> {
+  const response = await fetch(`${API_BASE}/api/research-selection/latest`, { cache: "no-store" });
+  return unwrap<ResearchSelectionDto>(response);
+}
+
+export async function runResearchSelection(requireAi = false): Promise<ResearchSelectionDto> {
+  const response = await fetch(`${API_BASE}/api/research-selection/${requireAi ? "run-ai" : "run"}`, { method: "POST" });
+  return unwrap<ResearchSelectionDto>(response);
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -362,6 +394,34 @@ export interface DatayesRunDto {
   crawler?: Record<string, any>;
   imported?: Record<string, any>;
   brief?: ResearchBriefDto;
+}
+
+export interface ResearchReportDto {
+  id: number;
+  fileName?: string;
+  title?: string;
+  broker?: string;
+  author?: string;
+  reportDate?: string;
+  uploadedAt?: string;
+  status?: string;
+  errorMessage?: string;
+  textChars?: number;
+}
+
+export interface ResearchSelectionDto {
+  generatedAt?: string;
+  runDate?: string;
+  status?: string;
+  model?: string;
+  aiStatus?: Record<string, any>;
+  summary?: {
+    reportCount?: number;
+    candidateCount?: number;
+    elapsedMs?: number;
+    topThemes?: Array<Record<string, any>>;
+  };
+  candidates: Array<Record<string, any>>;
 }
 
 export interface InfoRadarMetricsDto {

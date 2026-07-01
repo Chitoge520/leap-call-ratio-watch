@@ -121,7 +121,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "researchSelection",
     title: "研报选股",
     description: "导入卖方研报，抽取 A 股候选、证据、主题、产业链卡位和技术确认。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/research-selection",
     route: "/research-selection"
   },
