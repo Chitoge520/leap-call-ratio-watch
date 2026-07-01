@@ -117,7 +117,8 @@ select {
 .atr-page,
 .stock-review-page,
 .brief-page,
-.options-page {
+.options-page,
+.research-note-page {
   display: grid;
   gap: 18px;
 }
@@ -829,6 +830,57 @@ select {
   color: #66706a;
 }
 
+.research-note-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.research-note-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e3ddd2;
+  border-radius: 8px;
+  background: #fffefb;
+}
+
+.research-note-card header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.research-note-card strong,
+.research-note-card span {
+  display: block;
+}
+
+.research-note-card p,
+.research-note-card li {
+  line-height: 1.7;
+}
+
+.research-note-card span,
+.research-note-card li {
+  color: #66706a;
+}
+
+.research-note-factors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.research-note-factors span {
+  padding: 8px;
+  border-radius: 8px;
+  background: #f8faf8;
+  color: #19201d;
+  text-align: center;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -878,7 +930,9 @@ select {
     .brief-metrics,
     .brief-grid,
     .brief-candidate-grid,
-    .options-metrics {
+    .options-metrics,
+    .research-note-grid,
+    .research-note-factors {
     grid-template-columns: 1fr;
   }
 }

@@ -105,7 +105,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "researchNote",
     title: "研究报告",
     description: "基于期权异动生成个股研究卡片、产业链和交易验证计划。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/reports",
     route: "/research-note"
   },
