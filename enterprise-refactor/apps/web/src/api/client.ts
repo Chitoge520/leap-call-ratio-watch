@@ -83,6 +83,18 @@ export async function getStockReview(codes: string): Promise<StockReviewDto> {
   return unwrap<StockReviewDto>(response);
 }
 
+export async function getResearchBriefLatest(): Promise<ResearchBriefDto> {
+  const response = await fetch(`${API_BASE}/api/research-brief/latest`, { cache: "no-store" });
+  return unwrap<ResearchBriefDto>(response);
+}
+
+export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  const response = await fetch(`${API_BASE}/api/research-brief/history?${params.toString()}`, { cache: "no-store" });
+  return unwrap<{ records: ResearchBriefRecordDto[] }>(response);
+}
+
 export async function getInfoRadarMetrics(): Promise<InfoRadarMetricsDto> {
   const response = await fetch(`${API_BASE}/api/info-radar/metrics`, { cache: "no-store" });
   return unwrap<InfoRadarMetricsDto>(response);
@@ -242,6 +254,43 @@ export interface StockReviewDto {
   qna: Array<Record<string, any>>;
   priority: Array<Record<string, any>>;
   risks: string[];
+}
+
+export interface ResearchBriefDto {
+  generatedAt?: string;
+  title?: string;
+  source?: string;
+  status?: string;
+  model?: string;
+  coreSummary?: string;
+  alert?: string;
+  timeWindow?: string;
+  metrics?: Array<{ label?: string; value?: string; note?: string }>;
+  mainThemes?: Array<Record<string, any>>;
+  trackingDirections?: Array<Record<string, any>>;
+  quickScans?: Array<Record<string, any>>;
+  resonance?: Array<Record<string, any>>;
+  sources?: Array<Record<string, any>>;
+  themes?: Array<Record<string, any>>;
+  hotReports?: Array<Record<string, any>>;
+  topCandidates?: Array<Record<string, any>>;
+  historyId?: number;
+  historyRecord?: ResearchBriefRecordDto;
+}
+
+export interface ResearchBriefRecordDto {
+  id: number;
+  briefDate: string;
+  generatedAt: string;
+  triggerType: string;
+  model: string;
+  status: string;
+  title: string;
+  coreSummary: string;
+  reportCount: number;
+  themeCount: number;
+  stockCount: number;
+  timeWindow: string;
 }
 
 export interface InfoRadarMetricsDto {

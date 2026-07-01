@@ -129,7 +129,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "researchBrief",
     title: "主线内参",
     description: "Datayes 研报与研究库聚合，生成热门主线、时间线和 AI 内参。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/research-brief",
     route: "/research-brief"
   },
