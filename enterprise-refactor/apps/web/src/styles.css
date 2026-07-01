@@ -120,7 +120,8 @@ select {
 .options-page,
 .research-note-page,
 .ops-page,
-.history-page {
+.history-page,
+.datayes-page {
   display: grid;
   gap: 18px;
 }
@@ -929,6 +930,17 @@ select {
   gap: 12px;
 }
 
+.datayes-toolbar {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 110px auto auto;
+  gap: 12px;
+}
+
+.datayes-result {
+  margin: 14px 0 0;
+  line-height: 1.7;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -983,7 +995,8 @@ select {
     .research-note-factors,
     .ops-metrics,
     .ops-grid,
-    .history-toolbar {
+    .history-toolbar,
+    .datayes-toolbar {
     grid-template-columns: 1fr;
   }
 }

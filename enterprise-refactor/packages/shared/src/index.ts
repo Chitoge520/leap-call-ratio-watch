@@ -177,7 +177,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "datayes",
     title: "Datayes 研报",
     description: "萝卜投研热报采集、PDF 接收、入库和主线内参联动。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/datayes",
     route: "/datayes"
   },

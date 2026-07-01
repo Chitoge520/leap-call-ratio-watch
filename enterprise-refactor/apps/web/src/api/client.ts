@@ -105,6 +105,23 @@ export async function getTickerHistory(ticker: string): Promise<TickerHistoryDto
   return unwrap<TickerHistoryDto>(response);
 }
 
+export async function runDatayesHotReports(input: { keywords?: string; limit?: number; windowDays?: number }): Promise<DatayesRunDto> {
+  const response = await fetch(`${API_BASE}/api/datayes/hot-reports/run`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<DatayesRunDto>(response);
+}
+
+export async function getDatayesCollectorScript(query: { keywords?: string; limit?: number }): Promise<{ script: string }> {
+  const params = new URLSearchParams();
+  if (query.keywords) params.set("keywords", query.keywords);
+  if (query.limit) params.set("limit", String(query.limit));
+  const response = await fetch(`${API_BASE}/api/datayes/collector-script?${params.toString()}`, { cache: "no-store" });
+  return unwrap<{ script: string }>(response);
+}
+
 export async function listResearchBriefHistory(date?: string): Promise<{ records: ResearchBriefRecordDto[] }> {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
@@ -337,6 +354,14 @@ export interface OpsStatusDto {
 export interface TickerHistoryDto {
   ticker: string;
   history: Array<Record<string, any>>;
+}
+
+export interface DatayesRunDto {
+  status?: string;
+  message?: string;
+  crawler?: Record<string, any>;
+  imported?: Record<string, any>;
+  brief?: ResearchBriefDto;
 }
 
 export interface InfoRadarMetricsDto {

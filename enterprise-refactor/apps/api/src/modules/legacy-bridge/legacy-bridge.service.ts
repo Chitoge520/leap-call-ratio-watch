@@ -14,6 +14,8 @@ const NATIVE_PREFIXES = [
   "/api/reports",
   "/api/ops",
   "/api/history",
+  "/api/datayes/hot-reports/run",
+  "/api/datayes/collector-script",
   "/api/workspace"
 ];
 
