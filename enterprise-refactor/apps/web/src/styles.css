@@ -114,7 +114,8 @@ select {
 .market-page,
 .info-page,
 .stock-pool-page,
-.atr-page {
+.atr-page,
+.stock-review-page {
   display: grid;
   gap: 18px;
 }
@@ -670,6 +671,73 @@ select {
   font-size: 18px;
 }
 
+.stock-review-toolbar {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) auto;
+  gap: 12px;
+}
+
+.stock-review-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.stock-review-cards article,
+.stock-chain-native article,
+.stock-qna-native article,
+.stock-priority-native article {
+  padding: 14px;
+  border: 1px solid #e3ddd2;
+  border-radius: 8px;
+  background: #fffefb;
+}
+
+.stock-review-cards article div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stock-review-cards p,
+.stock-chain-native p,
+.stock-qna-native p,
+.stock-priority-native p,
+.stock-focus-line {
+  line-height: 1.7;
+}
+
+.stock-review-cards small,
+.stock-priority-native small {
+  color: #66706a;
+}
+
+.stock-review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.stock-chain-native,
+.stock-qna-native,
+.stock-priority-native {
+  display: grid;
+  gap: 10px;
+}
+
+.stock-chain-native article span {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  background: #19201d;
+  color: #fff;
+  font-size: 12px;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -712,7 +780,10 @@ select {
     .stock-pool-metrics,
     .stock-pool-toolbar,
     .atr-grid,
-    .atr-metrics-native {
+    .atr-metrics-native,
+    .stock-review-toolbar,
+    .stock-review-cards,
+    .stock-review-grid {
     grid-template-columns: 1fr;
   }
 }

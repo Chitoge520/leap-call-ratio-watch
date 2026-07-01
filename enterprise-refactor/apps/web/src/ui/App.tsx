@@ -22,6 +22,7 @@ import { MarketReviewPage } from "../views/market-review/MarketReviewPage";
 import { ModuleMigrationPage } from "../views/module/ModuleMigrationPage";
 import { StockPoolPage } from "../views/stock-pool/StockPoolPage";
 import { AtrToolPage } from "../views/atr-tool/AtrToolPage";
+import { StockReviewPage } from "../views/stock-review/StockReviewPage";
 
 const iconMap = {
   featuredPool: LayoutDashboard,
@@ -45,7 +46,8 @@ const nativePages = {
   cnReview: MarketReviewPage,
   infoRadar: InfoRadarPage,
   stockPool: StockPoolPage,
-  atrTool: AtrToolPage
+  atrTool: AtrToolPage,
+  stockReview: StockReviewPage
 };
 
 export function App() {

@@ -137,7 +137,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "stockReview",
     title: "联合复盘",
     description: "多只股票联合对比，拆解产业链位置、核心逻辑、风险和优先级。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/research-stock-review",
     route: "/stock-review"
   },

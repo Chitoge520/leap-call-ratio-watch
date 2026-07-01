@@ -8,6 +8,7 @@ const NATIVE_PREFIXES = [
   "/api/info-radar",
   "/api/screenshot-stock-pool",
   "/api/atr-trailing-stop",
+  "/api/research-stock-review",
   "/api/workspace"
 ];
 

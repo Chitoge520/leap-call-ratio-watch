@@ -9,6 +9,7 @@ import { InfoRadarModule } from "./info-radar/info-radar.module.js";
 import { StockPoolModule } from "./stock-pool/stock-pool.module.js";
 import { JobsModule } from "./jobs/jobs.module.js";
 import { AtrToolModule } from "./atr-tool/atr-tool.module.js";
+import { StockReviewModule } from "./stock-review/stock-review.module.js";
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AtrToolModule } from "./atr-tool/atr-tool.module.js";
     InfoRadarModule,
     StockPoolModule,
     AtrToolModule,
+    StockReviewModule,
     WorkspaceModule,
     LegacyBridgeModule
   ]

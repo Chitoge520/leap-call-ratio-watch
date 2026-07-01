@@ -76,6 +76,13 @@ export async function startAtrToolJob(input: AtrToolRequest): Promise<{ jobId: s
   return unwrap<{ jobId: string }>(response);
 }
 
+export async function getStockReview(codes: string): Promise<StockReviewDto> {
+  const params = new URLSearchParams();
+  if (codes.trim()) params.set("codes", codes.trim());
+  const response = await fetch(`${API_BASE}/api/research-stock-review?${params.toString()}`, { cache: "no-store" });
+  return unwrap<StockReviewDto>(response);
+}
+
 export async function getInfoRadarMetrics(): Promise<InfoRadarMetricsDto> {
   const response = await fetch(`${API_BASE}/api/info-radar/metrics`, { cache: "no-store" });
   return unwrap<InfoRadarMetricsDto>(response);
@@ -221,6 +228,20 @@ export interface AtrToolResult {
   trades?: Array<Record<string, any>>;
   bars?: Array<Record<string, any>>;
   error?: string;
+}
+
+export interface StockReviewDto {
+  generatedAt?: string;
+  title?: string;
+  codes?: string[];
+  summary?: string;
+  cards: Array<Record<string, any>>;
+  chain: Array<Record<string, any>>;
+  comparison: Array<Record<string, any>>;
+  focus?: { title?: string; points?: string[] };
+  qna: Array<Record<string, any>>;
+  priority: Array<Record<string, any>>;
+  risks: string[];
 }
 
 export interface InfoRadarMetricsDto {
