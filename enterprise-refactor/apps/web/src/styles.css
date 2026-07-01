@@ -113,7 +113,8 @@ select {
 .featured-page,
 .market-page,
 .info-page,
-.stock-pool-page {
+.stock-pool-page,
+.atr-page {
   display: grid;
   gap: 18px;
 }
@@ -611,6 +612,64 @@ select {
   margin-bottom: 14px;
 }
 
+.atr-grid {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 18px;
+}
+
+.atr-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.atr-empty,
+.atr-summary {
+  display: grid;
+  gap: 14px;
+}
+
+.atr-empty {
+  min-height: 260px;
+  place-items: center;
+  align-content: center;
+  color: #66706a;
+  text-align: center;
+}
+
+.atr-summary h3,
+.atr-summary p {
+  margin: 0;
+}
+
+.atr-metrics-native {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.atr-metrics-native article {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f8faf8;
+}
+
+.atr-metrics-native span,
+.atr-metrics-native strong {
+  display: block;
+}
+
+.atr-metrics-native span {
+  color: #66706a;
+  font-size: 12px;
+}
+
+.atr-metrics-native strong {
+  margin-top: 4px;
+  font-size: 18px;
+}
+
 @media (max-width: 1180px) {
   .featured-stat-grid,
   .featured-track-grid,
@@ -651,7 +710,9 @@ select {
     .radar-metrics,
     .radar-toolbar,
     .stock-pool-metrics,
-    .stock-pool-toolbar {
+    .stock-pool-toolbar,
+    .atr-grid,
+    .atr-metrics-native {
     grid-template-columns: 1fr;
   }
 }

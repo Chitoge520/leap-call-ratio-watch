@@ -8,6 +8,7 @@ import { MarketReviewModule } from "./market-review/market-review.module.js";
 import { InfoRadarModule } from "./info-radar/info-radar.module.js";
 import { StockPoolModule } from "./stock-pool/stock-pool.module.js";
 import { JobsModule } from "./jobs/jobs.module.js";
+import { AtrToolModule } from "./atr-tool/atr-tool.module.js";
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { JobsModule } from "./jobs/jobs.module.js";
     MarketReviewModule,
     InfoRadarModule,
     StockPoolModule,
+    AtrToolModule,
     WorkspaceModule,
     LegacyBridgeModule
   ]

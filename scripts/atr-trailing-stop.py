@@ -20,8 +20,21 @@ DEFAULT_TUSHARE_URL = "https://api.tushare.pro"
 MINUTE_FREQS = {"1min", "5min", "15min", "30min", "60min"}
 
 
+def emit_progress(progress, stage, message=None):
+    if os.getenv("ATR_PROGRESS") != "1":
+        return
+    payload = {
+        "progress": progress,
+        "stage": stage,
+        "message": message or stage,
+        "ts": datetime.now(timezone.utc).isoformat(),
+    }
+    print("__ATR_PROGRESS__" + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
 def main():
     load_dotenv(ROOT / ".env")
+    emit_progress(3, "初始化 ATR 脚本", "正在读取配置和参数")
     payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")) if len(sys.argv) > 1 else {}
     token = os.getenv("TUSHARE_TOKEN") or os.getenv("TS_TOKEN")
     if not token:
@@ -29,6 +42,7 @@ def main():
         return
 
     client = TushareClient(token)
+    emit_progress(12, "读取股票基础信息", "正在调用 Tushare stock_basic 解析股票代码")
     basics = fetch_stock_basic(client)
     stock = resolve_stock(str(payload.get("query") or ""), basics)
     if not stock:
@@ -36,7 +50,9 @@ def main():
         return
 
     timeframe = normalize_timeframe(payload.get("timeframe") or "day")
+    emit_progress(34, "拉取 K 线", f"正在调用 Tushare 获取 {stock['ts_code']} 的 {timeframe} K 线")
     bars = fetch_bars(client, stock["ts_code"], timeframe, int(payload.get("bars") or 240))
+    emit_progress(68, "计算 ATR 指标", "正在计算 ATR、均线、突破窗口和交易信号")
     params = {
         "atrPeriod": clamp_int(payload.get("atrPeriod"), 2, 60, 14),
         "atrMultiplier": clamp_float(payload.get("atrMultiplier"), 0.5, 10, 3.0),
@@ -46,6 +62,7 @@ def main():
         "maSlow": clamp_int(payload.get("maSlow"), 10, 250, 60),
     }
     result = build_strategy(stock, timeframe, bars, params)
+    emit_progress(92, "生成交易计划", "ATR 止损、止盈和历史信号已计算完成")
     emit_json(result)
 
 

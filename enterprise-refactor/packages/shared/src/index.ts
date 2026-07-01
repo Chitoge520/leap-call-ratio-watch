@@ -161,7 +161,7 @@ export const workspaceFeatures: WorkspaceFeature[] = [
     key: "atrTool",
     title: "ATR 止盈止损",
     description: "基于 Tushare K 线计算 ATR 移动止损、突破买点和交易计划。",
-    status: "legacy-bridge",
+    status: "native",
     apiPrefix: "/api/atr-trailing-stop",
     route: "/atr-tool"
   },

@@ -58,6 +58,24 @@ export async function getJob<T = unknown>(jobId: string): Promise<JobDto<T>> {
   return unwrap<JobDto<T>>(response);
 }
 
+export async function runAtrTool(input: AtrToolRequest): Promise<AtrToolResult> {
+  const response = await fetch(`${API_BASE}/api/atr-trailing-stop`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<AtrToolResult>(response);
+}
+
+export async function startAtrToolJob(input: AtrToolRequest): Promise<{ jobId: string }> {
+  const response = await fetch(`${API_BASE}/api/atr-trailing-stop/run-job`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return unwrap<{ jobId: string }>(response);
+}
+
 export async function getInfoRadarMetrics(): Promise<InfoRadarMetricsDto> {
   const response = await fetch(`${API_BASE}/api/info-radar/metrics`, { cache: "no-store" });
   return unwrap<InfoRadarMetricsDto>(response);
@@ -168,6 +186,41 @@ export interface JobDto<T = unknown> {
   startedAt: string;
   updatedAt: string;
   finishedAt?: string;
+}
+
+export interface AtrToolRequest {
+  query: string;
+  timeframe?: string;
+  bars?: number;
+  atrPeriod?: number;
+  atrMultiplier?: number;
+  breakoutWindow?: number;
+  takeProfitR?: number;
+  maFast?: number;
+  maSlow?: number;
+}
+
+export interface AtrToolResult {
+  stock?: { tsCode?: string; name?: string; industry?: string; market?: string; area?: string };
+  timeframe?: string;
+  params?: Record<string, number>;
+  summary?: {
+    latestDatetime?: string;
+    latestClose?: number;
+    atr?: number;
+    atrPct?: number;
+    maFast?: number;
+    maSlow?: number;
+    buyTrigger?: number;
+    suggestedStop?: number;
+    suggestedTarget?: number;
+    trendState?: string;
+    action?: { state?: string; label?: string; message?: string };
+  };
+  currentPosition?: Record<string, unknown> | null;
+  trades?: Array<Record<string, any>>;
+  bars?: Array<Record<string, any>>;
+  error?: string;
 }
 
 export interface InfoRadarMetricsDto {
