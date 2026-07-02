@@ -28,6 +28,7 @@ export function OpsPage() {
             <Metric label="桥接模块" value={String(data.features.bridge)} />
             <Metric label="数据库" value={data.database.connected ? "正常" : "异常"} tone={data.database.connected ? "green" : "red"} />
             <Metric label="旧服务" value={data.legacy.connected ? "在线" : "离线"} tone={data.legacy.connected ? "green" : "red"} />
+            <Metric label="DeepSeek" value={data.ai?.deepSeekBalance?.available ? "可用" : "异常"} tone={data.ai?.deepSeekBalance?.available ? "green" : "red"} />
           </section>
 
           <div className="ops-grid">
@@ -45,6 +46,20 @@ export function OpsPage() {
                 <Descriptions.Item label="OpenAI/DeepSeek">{yesNo(data.config.openAiConfigured)}</Descriptions.Item>
                 <Descriptions.Item label="MySQL">{yesNo(data.config.mysqlConfigured)}</Descriptions.Item>
                 <Descriptions.Item label="旧服务">{data.config.legacyApiBase}</Descriptions.Item>
+              </Descriptions>
+            </Card>
+            <Card title="DeepSeek 余额">
+              <Descriptions column={1} bordered size="small">
+                <Descriptions.Item label="监控">{yesNo(data.ai?.deepSeekBalance?.enabled)}</Descriptions.Item>
+                <Descriptions.Item label="API">{yesNo(data.ai?.deepSeekBalance?.configured)}</Descriptions.Item>
+                <Descriptions.Item label="可用状态">
+                  <Tag color={data.ai?.deepSeekBalance?.available ? "green" : "red"}>{data.ai?.deepSeekBalance?.available ? "可用" : "不可用"}</Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="最近检查">{data.ai?.deepSeekBalance?.lastCheckedAt || "-"}</Descriptions.Item>
+                <Descriptions.Item label="余额">
+                  {formatBalances(data.ai?.deepSeekBalance?.balanceInfos)}
+                </Descriptions.Item>
+                {data.ai?.deepSeekBalance?.error ? <Descriptions.Item label="错误">{data.ai.deepSeekBalance.error}</Descriptions.Item> : null}
               </Descriptions>
             </Card>
           </div>
@@ -70,6 +85,11 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: "
 
 function yesNo(value: unknown) {
   return <Tag color={value ? "green" : "red"}>{value ? "已配置" : "未配置"}</Tag>;
+}
+
+function formatBalances(rows?: Array<{ currency?: string; totalBalance?: string; grantedBalance?: string; toppedUpBalance?: string }>) {
+  if (!rows?.length) return "-";
+  return rows.map((row) => `${row.currency || "CNY"} 总额 ${row.totalBalance || "0"}，赠金 ${row.grantedBalance || "0"}，充值 ${row.toppedUpBalance || "0"}`).join("；");
 }
 
 const featureColumns = [

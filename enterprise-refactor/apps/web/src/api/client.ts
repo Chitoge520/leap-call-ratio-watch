@@ -402,6 +402,18 @@ export interface OpsStatusDto {
   features: { total: number; native: number; bridge: number; planned: number; items: WorkspaceFeature[] };
   database: Record<string, any>;
   legacy: Record<string, any>;
+  ai?: {
+    openAiConfigured?: boolean;
+    deepSeekBalance?: {
+      enabled?: boolean;
+      provider?: string;
+      configured?: boolean;
+      available?: boolean;
+      lastCheckedAt?: string;
+      balanceInfos?: Array<{ currency?: string; totalBalance?: string; grantedBalance?: string; toppedUpBalance?: string }>;
+      error?: string;
+    };
+  };
   config: Record<string, any>;
 }
 
