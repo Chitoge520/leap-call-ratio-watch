@@ -20,7 +20,7 @@ import { ScreenshotStocksModule } from "./screenshot-stocks/screenshot-stocks.mo
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, envFilePath: [".env", "../../.env", "../../../.env"] }),
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: [".env", "../.env", "../../.env", "../../../.env"] }),
     HealthModule,
     JobsModule,
     FeaturedPoolModule,
